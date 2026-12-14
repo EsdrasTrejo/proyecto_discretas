@@ -30,105 +30,31 @@ class Robot:
 
         self.historial = []
 
+
     def procesar_pedido(self, numero, origen, destino):
 
-        posicion_anterior = self.posicion_actual
-
-        self.estado = "PLANIFICANDO"
-
-        inicio = perf_counter()
-
-        # Tramo 1: posicion actual a recogida
-        costo1, ruta1 = dijkstra(
-            self.almacen.grafo,
-            posicion_anterior,
-            origen
-        )
-
-        # Tramo 2: recogida a entrega
-        costo2, ruta2 = dijkstra(
-            self.almacen.grafo,
+        resultado = self.planificar_pedido(
+            numero,
             origen,
             destino
         )
 
-        fin = perf_counter()
+        if resultado["estado"] == "PLANIFICADO":
 
-        tiempo = fin - inicio
+            self.estado = "RECOGIENDO"
 
-        self.tiempo_acumulado += tiempo
+            for nodo in resultado["ruta_recogida"]:
 
-        # Comprobar si ambos tramos son posibles
-        if not ruta1 or not ruta2:
+                self.posicion_actual = nodo
 
-            self.estado = "SIN_RUTA"
+            self.estado = "ENTREGANDO"
 
-            self.pedidos_fallidos += 1
+            for nodo in resultado["ruta_entrega"][1:]:
 
-            resultado = {
-                "pedido": numero,
-                "inicio": posicion_anterior,
-                "origen": origen,
-                "destino": destino,
-                "ruta_recogida": ruta1,
-                "ruta_entrega": ruta2,
-                "ruta_completa": [],
-                "costo_recogida": costo1,
-                "costo_entrega": costo2,
-                "costo_total": math.inf,
-                "tiempo": tiempo,
-                "estado": "SIN_RUTA"
-            }
+                self.posicion_actual = nodo
 
-            self.historial.append(resultado)
+        return self.finalizar_pedido(resultado)
 
-            self.estado = "DISPONIBLE"
-
-            return resultado
-
-        # Unir ambos tramos
-        ruta_completa = ruta1 + ruta2[1:]
-
-        costo_total = costo1 + costo2
-
-        # Simular desplazamiento a recogida
-        self.estado = "RECOGIENDO"
-
-        for nodo in ruta1:
-            self.posicion_actual = nodo
-
-        # Simular desplazamiento a entrega
-        self.estado = "ENTREGANDO"
-
-        for nodo in ruta2[1:]:
-            self.posicion_actual = nodo
-
-        # Actualizar estadisticas
-        self.distancia_acumulada += costo_total
-
-        self.pedidos_completados += 1
-
-        # Registrar resultado
-        resultado = {
-            "pedido": numero,
-            "inicio": posicion_anterior,
-            "origen": origen,
-            "destino": destino,
-            "ruta_recogida": ruta1,
-            "ruta_entrega": ruta2,
-            "ruta_completa": ruta_completa,
-            "costo_recogida": costo1,
-            "costo_entrega": costo2,
-            "costo_total": costo_total,
-            "tiempo": tiempo,
-            "estado": "COMPLETADO"
-        }
-
-        self.historial.append(resultado)
-
-        self.estado = "DISPONIBLE"
-
-        return resultado
 
     def procesar_pedidos(self, pedidos):
 
@@ -205,3 +131,103 @@ class Robot:
         self.pedidos_fallidos = 0
 
         self.historial.clear()
+
+
+    def planificar_pedido(self, numero, origen, destino):
+
+        posicion_anterior = self.posicion_actual
+
+        self.estado = "PLANIFICANDO"
+
+        inicio = perf_counter()
+
+        # Primer tramo: posicion actual a recogida
+        costo1, ruta1 = dijkstra(
+            self.almacen.grafo,
+            posicion_anterior,
+            origen
+        )
+
+        # Segundo tramo: recogida a entrega
+        costo2, ruta2 = dijkstra(
+            self.almacen.grafo,
+            origen,
+            destino
+        )
+
+        tiempo = perf_counter() - inicio
+
+        existe_ruta = bool(ruta1) and bool(ruta2)
+
+        resultado = {
+            "pedido": numero,
+            "inicio": posicion_anterior,
+            "origen": origen,
+            "destino": destino,
+            "ruta_recogida": ruta1,
+            "ruta_entrega": ruta2,
+
+            "ruta_completa": (
+                ruta1 + ruta2[1:]
+                if existe_ruta else []
+            ),
+
+            "costo_recogida": costo1,
+            "costo_entrega": costo2,
+
+            "costo_total": (
+                costo1 + costo2
+                if existe_ruta else math.inf
+            ),
+
+            "tiempo": tiempo,
+
+            "estado": (
+                "PLANIFICADO"
+                if existe_ruta else "SIN_RUTA"
+            ),
+
+            "version_red": self.almacen.version_red
+        }
+
+        return resultado
+
+
+    def finalizar_pedido(self, resultado):
+
+        if resultado["estado"] == "PLANIFICADO":
+
+            if self.posicion_actual != resultado["destino"]:
+
+                raise RuntimeError(
+                    "El robot aun no ha llegado al destino"
+                )
+
+            resultado["estado"] = "COMPLETADO"
+
+            self.distancia_acumulada += (
+                resultado["costo_total"]
+            )
+
+            self.pedidos_completados += 1
+
+        elif resultado["estado"] == "SIN_RUTA":
+
+            self.pedidos_fallidos += 1
+
+        else:
+
+            raise ValueError(
+                "El pedido no puede finalizarse "
+                "o ya fue registrado"
+            )
+
+        self.tiempo_acumulado += resultado["tiempo"]
+
+        self.historial.append(resultado)
+
+        self.estado = "DISPONIBLE"
+
+        return resultado
+
+

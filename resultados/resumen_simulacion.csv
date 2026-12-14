@@ -1,2 +1,2 @@
 ﻿robot;posicion_inicial;posicion_final;pedidos_procesados;pedidos_completados;pedidos_fallidos;distancia_total_m;distancia_promedio_m;tiempo_total_ms;tiempo_promedio_ms;tasa_exito_pct;pedidos_validados;validaciones_correctas;discrepancias;exactitud_pct
-AMR-01;#v28;#v67;6;5;1;395.08;79.016;0.3174;0.0529;83.33;6;6;0;100.0
+AMR-01;#v28;#v67;6;5;1;395.08;79.016;1.1644;0.194067;83.33;6;6;0;100.0

@@ -2,6 +2,8 @@
 import sys
 
 from pathlib import Path
+from simulacion import ControladorSimulacion
+from validacion import Validador
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import (
@@ -36,7 +38,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QTabWidget,
     QScrollArea,
-    QSizePolicy
+    QSizePolicy, QSlider,QGraphicsRectItem
 )
 
 from almacen import Almacen
@@ -179,6 +181,18 @@ class VentanaPrincipal(QMainWindow):
 
         self.resize(1450, 900)
         self.setMinimumSize(950, 650)
+        # Controlador de simulacion
+        self.controlador = ControladorSimulacion(
+            self.robot
+        )
+
+        # Elementos graficos de las rutas
+        self.items_ruta = []
+
+        # Validador de resultados
+        self.validador = Validador(
+            self.almacen
+        )
 
         self.crear_interfaz()
 
@@ -193,6 +207,9 @@ class VentanaPrincipal(QMainWindow):
         self.actualizar_informacion()
 
         self.aplicar_estilos()
+        self.conectar_simulacion()
+
+        self.actualizar_botones_simulacion()
 
         self.statusBar().showMessage(
             "Sistema preparado"
@@ -615,11 +632,15 @@ class VentanaPrincipal(QMainWindow):
 
         # Restricciones de las operaciones
         accion_bloquear.setEnabled(
-            disponible and not ocupado
+            disponible
+            and not ocupado
+            and not self.controlador.activo
         )
 
         accion_habilitar.setEnabled(
-            not disponible and not permanente
+            not disponible
+            and not permanente
+            and not self.controlador.activo
         )
 
         # Mostrar menu
@@ -647,6 +668,16 @@ class VentanaPrincipal(QMainWindow):
     def cambiar_estado_vertice(self, nodo, habilitar):
 
         try:
+            if self.controlador.activo:
+
+                QMessageBox.warning(
+                    self,
+                    "Simulacion activa",
+                    "No se puede modificar la red "
+                    "durante esta simulacion"
+                )
+
+                return
 
             if habilitar:
 
@@ -1206,6 +1237,17 @@ class VentanaPrincipal(QMainWindow):
             self.actualizar_posicion_robot()
 
             self.actualizar_informacion()
+            self.limpiar_rutas()
+
+            self.item_robot.setRotation(0)
+
+            self.item_robot.setBrush(
+                QBrush(QColor("#2563eb"))
+            )
+
+            self.item_carga.setVisible(False)
+
+            self.actualizar_botones_simulacion()
 
             self.statusBar().showMessage(
                 f"{len(self.pedidos)} pedidos cargados "
@@ -1352,7 +1394,20 @@ class VentanaPrincipal(QMainWindow):
 
         pagina = QWidget()
 
-        layout = QHBoxLayout(pagina)
+        layout_pagina = QVBoxLayout(pagina)
+
+        layout_pagina.setContentsMargins(
+            5, 5, 5, 5
+        )
+
+        layout_pagina.setSpacing(8)
+
+        layout = QHBoxLayout()
+
+        layout_pagina.addLayout(
+            layout,
+            stretch=1
+        )
 
         layout.setContentsMargins(
             5, 5, 5, 5
@@ -1412,7 +1467,189 @@ class VentanaPrincipal(QMainWindow):
 
         layout.addWidget(scroll_panel)
 
+        controles = self.crear_controles_simulacion()
+
+        layout_pagina.addWidget(controles)
+
         return pagina
+
+
+    def conectar_simulacion(self):
+
+        self.controlador.posicion_actualizada.connect(
+            self.mover_robot_grafico
+        )
+
+        self.controlador.estado_pedido.connect(
+            self.actualizar_estado_simulacion
+        )
+
+        self.controlador.ruta_calculada.connect(
+            self.dibujar_rutas_pedido
+        )
+
+        self.controlador.pedido_finalizado.connect(
+            self.recibir_resultado_simulacion
+        )
+
+        self.controlador.simulacion_finalizada.connect(
+            self.terminar_simulacion
+        )
+
+    def limpiar_rutas(self):
+
+        for item in self.items_ruta:
+
+            self.escena.removeItem(item)
+
+        self.items_ruta.clear()
+
+
+    def dibujar_tramo(self, ruta, color, discontinuo=False):
+
+        lapiz = QPen(QColor(color))
+
+        lapiz.setWidthF(5.0)
+
+        lapiz.setCapStyle(
+            Qt.PenCapStyle.RoundCap
+        )
+
+        if discontinuo:
+
+            lapiz.setStyle(
+                Qt.PenStyle.DashLine
+            )
+
+        for origen, destino in zip(
+                ruta, ruta[1:]):
+
+            x1, y1 = self.almacen.obtener_posicion(
+                origen
+            )
+
+            x2, y2 = self.almacen.obtener_posicion(
+                destino
+            )
+
+            linea = self.escena.addLine(
+                x1, y1,
+                x2, y2,
+                lapiz
+            )
+
+            linea.setZValue(1.5)
+
+            linea.setAcceptedMouseButtons(
+                Qt.MouseButton.NoButton
+            )
+
+            self.items_ruta.append(linea)
+
+
+    def dibujar_rutas_pedido(self, resultado):
+
+        self.limpiar_rutas()
+
+        if resultado["estado"] == "SIN_RUTA":
+
+            self.statusBar().showMessage(
+                "El pedido no tiene una ruta completa"
+            )
+
+            return
+
+        self.dibujar_tramo(
+            resultado["ruta_recogida"],
+            "#2563eb"
+        )
+
+        self.dibujar_tramo(
+            resultado["ruta_entrega"],
+            "#d97706",
+            discontinuo=True
+        )
+
+
+
+
+
+
+
+    def crear_controles_simulacion(self):
+
+        panel = QFrame()
+
+        panel.setObjectName("panel_simulacion")
+
+        layout = QHBoxLayout(panel)
+
+        layout.setContentsMargins(
+            10, 8, 10, 8
+        )
+
+        layout.setSpacing(10)
+
+        # Botones principales
+        self.btn_iniciar = QPushButton("Iniciar")
+
+        self.btn_pausar = QPushButton("Pausar")
+
+        self.btn_continuar = QPushButton("Continuar")
+
+        self.btn_reiniciar = QPushButton("Reiniciar")
+
+        self.btn_iniciar.clicked.connect(
+            self.iniciar_simulacion
+        )
+
+        self.btn_pausar.clicked.connect(
+            self.pausar_simulacion
+        )
+
+        self.btn_continuar.clicked.connect(
+            self.continuar_simulacion
+        )
+
+        self.btn_reiniciar.clicked.connect(
+            self.reiniciar_simulacion
+        )
+
+        layout.addWidget(self.btn_iniciar)
+        layout.addWidget(self.btn_pausar)
+        layout.addWidget(self.btn_continuar)
+        layout.addWidget(self.btn_reiniciar)
+
+        layout.addSpacing(15)
+
+        # Control de velocidad
+        layout.addWidget(
+            QLabel("Velocidad:")
+        )
+
+        self.slider_velocidad = QSlider(
+            Qt.Orientation.Horizontal
+        )
+
+        self.slider_velocidad.setRange(1, 30)
+
+        self.slider_velocidad.setValue(8)
+
+        self.lbl_velocidad = QLabel("8 m/s")
+
+        self.slider_velocidad.valueChanged.connect(
+            self.cambiar_velocidad_simulacion
+        )
+
+        layout.addWidget(
+            self.slider_velocidad,
+            stretch=1
+        )
+
+        layout.addWidget(self.lbl_velocidad)
+
+        return panel
+
 
 
     def crear_pagina_estadisticas(self):
@@ -1452,27 +1689,389 @@ class VentanaPrincipal(QMainWindow):
     # DIBUJAR ROBOT
     # ======================================
 
+
     def dibujar_robot(self):
 
-        ancho = 24
-        alto = 18
-
+        # Cuerpo del robot
         self.item_robot = self.escena.addRect(
-            -ancho / 2,
-            -alto / 2,
-            ancho,
-            alto,
+            -14,
+            -10,
+            28,
+            20,
             QPen(QColor("#1e3a8a")),
             QBrush(QColor("#2563eb"))
         )
 
-        self.item_robot.setZValue(4)
+        self.item_robot.setZValue(5)
 
         self.item_robot.setToolTip(
             self.robot.identificador
         )
 
+        self.item_robot.setAcceptedMouseButtons(
+            Qt.MouseButton.NoButton
+        )
+
+        # Ruedas del robot
+        posiciones_ruedas = [
+            (-11, -13),
+            (4, -13),
+            (-11, 10),
+            (4, 10)
+        ]
+
+        for x, y in posiciones_ruedas:
+
+            rueda = QGraphicsRectItem(
+                x, y,
+                7, 3,
+                self.item_robot
+            )
+
+            rueda.setPen(
+                QPen(Qt.PenStyle.NoPen)
+            )
+
+            rueda.setBrush(
+                QBrush(QColor("#334155"))
+            )
+
+            rueda.setAcceptedMouseButtons(
+                Qt.MouseButton.NoButton
+            )
+
+        # Representacion de la carga
+        self.item_carga = QGraphicsRectItem(
+            -7, -7,
+            14, 14,
+            self.item_robot
+        )
+
+        self.item_carga.setPen(
+            QPen(QColor("#92400e"))
+        )
+
+        self.item_carga.setBrush(
+            QBrush(QColor("#e7c69b"))
+        )
+
+        self.item_carga.setAcceptedMouseButtons(
+            Qt.MouseButton.NoButton
+        )
+
+        self.item_carga.setVisible(False)
+
+        # Indicador frontal del robot
+        frontal = QGraphicsRectItem(
+            12, -4,
+            5, 8,
+            self.item_robot
+        )
+
+        frontal.setBrush(
+            QBrush(QColor("#e2e8f0"))
+        )
+
+        frontal.setPen(
+            QPen(Qt.PenStyle.NoPen)
+        )
+
+        frontal.setAcceptedMouseButtons(
+            Qt.MouseButton.NoButton
+        )
+
         self.actualizar_posicion_robot()
+
+    def mover_robot_grafico(self, x, y, angulo):
+
+        self.item_robot.setPos(x, y)
+
+        self.item_robot.setRotation(angulo)
+
+
+    def actualizar_estado_simulacion(self, indice, estado):
+
+        # Actualizar tabla
+        self.indice_pedido_actual = indice
+
+        self.actualizar_estado_pedido(
+            indice,
+            estado
+        )
+
+        # Apariencia del robot
+        con_carga = estado == "ENTREGANDO"
+
+        if con_carga:
+
+            color = QColor("#d97706")
+
+        elif estado == "PLANIFICANDO":
+
+            color = QColor("#9333ea")
+
+        else:
+
+            color = QColor("#2563eb")
+
+        self.item_robot.setBrush(
+            QBrush(color)
+        )
+
+        self.item_carga.setVisible(
+            con_carga
+        )
+
+        self.actualizar_informacion()
+
+        self.actualizar_indicadores_pedidos()
+
+
+    def iniciar_simulacion(self):
+
+        try:
+
+            if self.controlador.activo:
+                return
+
+            if not self.pedidos:
+
+                raise ValueError(
+                    "No existen pedidos cargados"
+                )
+
+            # Actualizar grafo de referencia
+            self.validador.construir_grafo_networkx()
+
+            # Comenzar simulacion
+            self.controlador.iniciar(
+                self.pedidos
+            )
+
+            self.simulacion_activa = True
+
+            self.actualizar_botones_simulacion()
+
+            self.statusBar().showMessage(
+                "Simulacion en ejecucion"
+            )
+
+        except ValueError as error:
+
+            QMessageBox.warning(
+                self,
+                "No se pudo iniciar",
+                str(error)
+            )
+
+
+    def pausar_simulacion(self):
+
+        self.controlador.pausar()
+
+        self.actualizar_botones_simulacion()
+
+        self.lbl_estado.setText(
+            "Estado: PAUSADO"
+        )
+
+        self.statusBar().showMessage(
+            "Simulacion pausada"
+        )
+
+    def continuar_simulacion(self):
+
+        self.controlador.continuar()
+
+        self.actualizar_informacion()
+
+        self.actualizar_botones_simulacion()
+
+        self.statusBar().showMessage(
+            "Simulacion reanudada"
+        )
+
+
+    def actualizar_botones_simulacion(self):
+
+        activo = self.controlador.activo
+
+        pausado = self.controlador.pausado
+
+        hay_resultados = bool(
+            self.robot.historial
+        )
+
+        self.btn_iniciar.setEnabled(
+            not activo
+            and not hay_resultados
+            and bool(self.pedidos)
+        )
+
+        self.btn_pausar.setEnabled(
+            activo and not pausado
+        )
+
+        self.btn_continuar.setEnabled(
+            activo and pausado
+        )
+
+        self.btn_reiniciar.setEnabled(
+            activo or hay_resultados
+        )
+
+        self.btn_cargar_pedidos.setEnabled(
+            not activo
+        )
+
+
+    def reiniciar_simulacion(self):
+
+        try:
+
+            self.controlador.reiniciar()
+
+            self.simulacion_activa = False
+
+            self.indice_pedido_actual = 0
+
+            self.validaciones.clear()
+
+            self.estados_pedidos = [
+                "PENDIENTE"
+                for _ in self.pedidos
+            ]
+
+            self.limpiar_rutas()
+
+            self.llenar_tabla_pedidos()
+
+            self.actualizar_posicion_robot()
+
+            self.item_robot.setRotation(0)
+
+            self.item_robot.setBrush(
+                QBrush(QColor("#2563eb"))
+            )
+
+            self.item_carga.setVisible(False)
+
+            self.actualizar_informacion()
+
+            self.actualizar_botones_simulacion()
+
+            self.statusBar().showMessage(
+                "Simulacion reiniciada"
+            )
+
+        except ValueError as error:
+
+            QMessageBox.warning(
+                self,
+                "No se pudo reiniciar",
+                str(error)
+            )
+
+    def cambiar_velocidad_simulacion(self, valor):
+
+        self.controlador.cambiar_velocidad(
+            valor
+        )
+
+        self.lbl_velocidad.setText(
+            f"{valor} m/s"
+        )
+
+    def recibir_resultado_simulacion(self, resultado):
+
+        # Validacion independiente
+        validacion = self.validador.validar_pedido(
+            resultado
+        )
+
+        self.validaciones.append(validacion)
+
+        # Actualizar tabla y estadisticas
+        self.registrar_resultado_pedido(
+            resultado
+        )
+
+        # Robot nuevamente disponible
+        self.item_robot.setBrush(
+            QBrush(QColor("#2563eb"))
+        )
+
+        self.item_carga.setVisible(False)
+
+        self.indice_pedido_actual = resultado["pedido"]
+
+        self.limpiar_rutas()
+
+        if validacion["correcto"]:
+
+            mensaje = "Validacion correcta"
+
+        else:
+
+            mensaje = "Discrepancia con NetworkX"
+
+        self.statusBar().showMessage(
+            f"Pedido {resultado['pedido']} | "
+            f"{resultado['estado']} | {mensaje}"
+        )
+
+
+    def terminar_simulacion(self):
+
+        self.simulacion_activa = False
+
+        self.limpiar_rutas()
+
+        self.actualizar_informacion()
+
+        self.actualizar_indicadores_pedidos()
+
+        self.actualizar_botones_simulacion()
+
+        correctos = sum(
+            v["correcto"]
+            for v in self.validaciones
+        )
+
+        total = len(self.validaciones)
+
+        exactitud = (
+            correctos / total * 100
+            if total > 0 else 0
+        )
+
+        mensaje = (
+            f"Simulacion finalizada\n\n"
+            f"Pedidos procesados: {len(self.pedidos)}\n"
+            f"Completados: {self.robot.pedidos_completados}\n"
+            f"Fallidos: {self.robot.pedidos_fallidos}\n\n"
+            f"Distancia: "
+            f"{self.robot.distancia_acumulada:.2f} m\n"
+            f"Validacion NetworkX: {exactitud:.2f}%"
+        )
+
+        self.statusBar().showMessage(
+            "Simulacion finalizada"
+        )
+
+        QMessageBox.information(
+            self,
+            "Resultados de simulacion",
+            mensaje
+        )
+
+
+
+
+
+
+
+
 
     def actualizar_posicion_robot(self):
 
@@ -1755,6 +2354,33 @@ class VentanaPrincipal(QMainWindow):
                 background-color: #1e293b;
                 border: none;
                 border-radius: 8px;
+            }
+            
+            QFrame#panel_simulacion {
+                background-color: #1e293b;
+                border-radius: 8px;
+            }
+            
+            QSlider::groove:horizontal {
+                background: #334155;
+                height: 6px;
+                border-radius: 3px;
+            }
+            
+            QSlider::sub-page:horizontal {
+                background: #2563eb;
+                border-radius: 3px;
+            }
+            
+            QSlider::handle:horizontal {
+                background: #60a5fa;
+                width: 16px;
+                margin: -5px 0;
+                border-radius: 8px;
+            }
+            
+            QSlider::handle:horizontal:hover {
+                background: #93c5fd;
             }
 
 
