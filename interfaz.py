@@ -1,5 +1,6 @@
 
 import sys
+import math
 
 from pathlib import Path
 from simulacion import ControladorSimulacion
@@ -339,12 +340,18 @@ class VentanaPrincipal(QMainWindow):
         self.lbl_bloqueados = QLabel()
         self.lbl_conexiones = QLabel()
         self.lbl_version = QLabel()
+        self.lbl_replanificaciones = QLabel(
+            "Recalculos: 0"
+        )
 
         layout.addWidget(self.lbl_vertices)
         layout.addWidget(self.lbl_habilitados)
         layout.addWidget(self.lbl_bloqueados)
         layout.addWidget(self.lbl_conexiones)
         layout.addWidget(self.lbl_version)
+        layout.addWidget(
+            self.lbl_replanificaciones
+        )
 
         layout.addSpacing(20)
 
@@ -605,9 +612,8 @@ class VentanaPrincipal(QMainWindow):
         )
 
         ocupado = (
-            nodo == self.robot.posicion_actual
+            nodo in self.controlador.nodos_reservados()
         )
-
         # Encabezado del menu
         titulo = menu.addAction(
             f"Vertice: {nodo}"
@@ -632,15 +638,11 @@ class VentanaPrincipal(QMainWindow):
 
         # Restricciones de las operaciones
         accion_bloquear.setEnabled(
-            disponible
-            and not ocupado
-            and not self.controlador.activo
+            disponible and not ocupado
         )
 
         accion_habilitar.setEnabled(
-            not disponible
-            and not permanente
-            and not self.controlador.activo
+            not disponible and not permanente
         )
 
         # Mostrar menu
@@ -665,42 +667,45 @@ class VentanaPrincipal(QMainWindow):
             self.consultar_vertice(nodo)
 
 
-    def cambiar_estado_vertice(self, nodo, habilitar):
+
+    def cambiar_estado_vertice(
+            self, nodo, habilitar):
 
         try:
-            if self.controlador.activo:
-
-                QMessageBox.warning(
-                    self,
-                    "Simulacion activa",
-                    "No se puede modificar la red "
-                    "durante esta simulacion"
-                )
-
-                return
 
             if habilitar:
 
-                cambio = self.almacen.habilitar_nodo(
-                    nodo
+                cambio = (
+                    self.almacen.habilitar_nodo(nodo)
                 )
 
-                mensaje = f"Vertice {nodo} habilitado"
+                mensaje = (
+                    f"Vertice {nodo} habilitado"
+                )
 
             else:
 
-                if nodo == self.robot.posicion_actual:
-
-                    raise ValueError(
-                        "No se puede bloquear el "
-                        "vertice ocupado por el robot"
-                    )
-
-                cambio = self.almacen.bloquear_nodo(
-                    nodo
+                # Proteger la posicion y conexion
+                # actualmente ocupadas
+                reservados = (
+                    self.controlador.nodos_reservados()
                 )
 
-                mensaje = f"Vertice {nodo} bloqueado"
+                if nodo in reservados:
+
+                    raise ValueError(
+                        f"No se puede bloquear {nodo}. "
+                        "El vertice esta reservado "
+                        "por el robot."
+                    )
+
+                cambio = (
+                    self.almacen.bloquear_nodo(nodo)
+                )
+
+                mensaje = (
+                    f"Vertice {nodo} bloqueado"
+                )
 
             if cambio:
 
@@ -709,6 +714,16 @@ class VentanaPrincipal(QMainWindow):
                 self.actualizar_conexiones()
 
                 self.actualizar_informacion()
+
+                if self.controlador.activo:
+
+                    # Evitar mostrar una ruta antigua
+                    # como si todavia fuera valida
+                    self.limpiar_rutas()
+
+                    mensaje += (
+                        " | Replanificacion pendiente"
+                    )
 
                 self.statusBar().showMessage(
                     mensaje
@@ -721,7 +736,6 @@ class VentanaPrincipal(QMainWindow):
                 "Operacion no permitida",
                 str(error)
             )
-
 
     def actualizar_conexiones(self):
 
@@ -1065,7 +1079,8 @@ class VentanaPrincipal(QMainWindow):
             "RECOGIENDO": "#60a5fa",
             "ENTREGANDO": "#fb923c",
             "COMPLETADO": "#4ade80",
-            "SIN_RUTA": "#f87171"
+            "SIN_RUTA": "#f87171",
+            "ESPERANDO_RUTA": "#cbd5e1"
         }
 
         if estado not in colores:
@@ -1495,6 +1510,208 @@ class VentanaPrincipal(QMainWindow):
         self.controlador.simulacion_finalizada.connect(
             self.terminar_simulacion
         )
+        self.controlador.replanificacion_realizada.connect(
+            self.mostrar_replanificacion
+        )
+
+        self.controlador.espera_ruta.connect(
+            self.mostrar_espera_ruta
+        )
+
+
+
+    def mostrar_replanificacion(self, registro):
+
+        self.actualizar_informacion()
+
+        cantidad = (
+            self.controlador.total_replanificaciones
+        )
+
+        if registro["existe_ruta"]:
+
+            mensaje = (
+                f"Ruta recalculada desde "
+                f"{registro['posicion']} | "
+                f"Version {registro['version_nueva']} | "
+                f"Recalculos: {cantidad}"
+            )
+
+        else:
+
+            mensaje = (
+                "Sin ruta alternativa | "
+                f"Recalculos: {cantidad}"
+            )
+
+        self.statusBar().showMessage(
+            mensaje
+        )
+
+
+    def validar_resultado_dinamico(self, resultado):
+
+        planes = resultado["validaciones_plan"]
+
+        planes1 = [
+            v for v in planes
+            if v["tramo"] == 1
+        ]
+
+        planes2 = [
+            v for v in planes
+            if v["tramo"] == 2
+        ]
+
+        correcto1 = (
+            bool(planes1)
+            and all(v["correcto"] for v in planes1)
+        )
+
+        correcto2 = (
+            bool(planes2)
+            and all(v["correcto"] for v in planes2)
+        )
+
+        if resultado["estado"] == "COMPLETADO":
+
+            ruta1 = resultado["ruta_recogida"]
+            ruta2 = resultado["ruta_entrega"]
+
+            aristas = resultado["aristas_recorridas"]
+
+            # Comprobar los extremos de cada tramo
+            extremos_correctos = (
+                bool(ruta1)
+                and bool(ruta2)
+                and ruta1[0] == resultado["inicio"]
+                and ruta1[-1] == resultado["origen"]
+                and ruta2[0] == resultado["origen"]
+                and ruta2[-1] == resultado["destino"]
+            )
+
+            # Reconstruir pares de vertices
+            pares1 = list(zip(ruta1, ruta1[1:]))
+            pares2 = list(zip(ruta2, ruta2[1:]))
+
+            ejecutadas1 = [
+                (a["origen"], a["destino"])
+                for a in aristas
+                if a["tramo"] == 1
+            ]
+
+            ejecutadas2 = [
+                (a["origen"], a["destino"])
+                for a in aristas
+                if a["tramo"] == 2
+            ]
+
+            continuidad_correcta = (
+                pares1 == ejecutadas1
+                and pares2 == ejecutadas2
+            )
+
+            # Comprobar costos ejecutados
+            costo1 = sum(
+                a["peso"] for a in aristas
+                if a["tramo"] == 1
+            )
+
+            costo2 = sum(
+                a["peso"] for a in aristas
+                if a["tramo"] == 2
+            )
+
+            costos_correctos = (
+                math.isclose(
+                    costo1,
+                    resultado["costo_recogida"],
+                    rel_tol=1e-9,
+                    abs_tol=1e-9
+                )
+                and math.isclose(
+                    costo2,
+                    resultado["costo_entrega"],
+                    rel_tol=1e-9,
+                    abs_tol=1e-9
+                )
+                and math.isclose(
+                    costo1 + costo2,
+                    resultado["costo_total"],
+                    rel_tol=1e-9,
+                    abs_tol=1e-9
+                )
+            )
+
+            recorrido_correcto = (
+                extremos_correctos
+                and continuidad_correcta
+                and costos_correctos
+                and resultado["ruta_completa"]
+                == ruta1 + ruta2[1:]
+                and self.robot.posicion_actual
+                == resultado["destino"]
+            )
+
+        else:
+
+            # Pedido inicialmente imposible
+            existe_ruta = (
+                bool(planes1)
+                and bool(planes2)
+                and bool(planes1[-1]["ruta_networkx"])
+                and bool(planes2[-1]["ruta_networkx"])
+            )
+
+            recorrido_correcto = (
+                resultado["estado"] == "SIN_RUTA"
+                and not existe_ruta
+                and not resultado["aristas_recorridas"]
+                and not resultado["ruta_completa"]
+                and resultado["costo_total"] == math.inf
+                and self.robot.posicion_actual
+                == resultado["inicio"]
+            )
+
+        return {
+            "pedido": resultado["pedido"],
+
+            "tramo1": {
+                "correcto": correcto1
+            },
+
+            "tramo2": {
+                "correcto": correcto2
+            },
+
+            "correcto": (
+                correcto1
+                and correcto2
+                and recorrido_correcto
+            ),
+
+            "planes_evaluados": len(planes),
+
+            "replanificaciones": (
+                resultado["replanificaciones"]
+            )
+        }
+
+
+    def mostrar_espera_ruta(self, mensaje):
+
+        self.limpiar_rutas()
+
+        self.actualizar_informacion()
+
+        self.actualizar_botones_simulacion()
+
+        self.statusBar().showMessage(
+            mensaje
+        )
+
+
+
 
     def limpiar_rutas(self):
 
@@ -1788,10 +2005,19 @@ class VentanaPrincipal(QMainWindow):
 
         self.item_robot.setRotation(angulo)
 
+        distancia = (
+            self.controlador.obtener_distancia_actual()
+        )
 
-    def actualizar_estado_simulacion(self, indice, estado):
+        self.lbl_distancia.setText(
+            f"Distancia: {distancia:.2f} m"
+        )
 
-        # Actualizar tabla
+
+
+    def actualizar_estado_simulacion(
+            self, indice, estado):
+
         self.indice_pedido_actual = indice
 
         self.actualizar_estado_pedido(
@@ -1799,16 +2025,25 @@ class VentanaPrincipal(QMainWindow):
             estado
         )
 
-        # Apariencia del robot
-        con_carga = estado == "ENTREGANDO"
+        # El tramo 2 significa que ya recogio
+        # el producto, incluso si esta esperando
+        con_carga = (
+            self.controlador.tramo == 2
+            and self.controlador.resultado_actual
+            is not None
+        )
 
-        if con_carga:
+        if estado == "ESPERANDO_RUTA":
 
-            color = QColor("#d97706")
+            color = QColor("#64748b")
 
         elif estado == "PLANIFICANDO":
 
             color = QColor("#9333ea")
+
+        elif con_carga:
+
+            color = QColor("#d97706")
 
         else:
 
@@ -1825,6 +2060,7 @@ class VentanaPrincipal(QMainWindow):
         self.actualizar_informacion()
 
         self.actualizar_indicadores_pedidos()
+
 
 
     def iniciar_simulacion(self):
@@ -1985,8 +2221,10 @@ class VentanaPrincipal(QMainWindow):
     def recibir_resultado_simulacion(self, resultado):
 
         # Validacion independiente
-        validacion = self.validador.validar_pedido(
-            resultado
+        validacion = (
+            self.validar_resultado_dinamico(
+                resultado
+            )
         )
 
         self.validaciones.append(validacion)
@@ -2144,13 +2382,22 @@ class VentanaPrincipal(QMainWindow):
             f"Posicion: {self.robot.posicion_actual}"
         )
 
+        estado = (
+            "PAUSADO"
+            if self.controlador.pausado
+            else self.robot.estado
+        )
+
         self.lbl_estado.setText(
-            f"Estado: {self.robot.estado}"
+            f"Estado: {estado}"
+        )
+
+        distancia = (
+            self.controlador.obtener_distancia_actual()
         )
 
         self.lbl_distancia.setText(
-            f"Distancia: "
-            f"{self.robot.distancia_acumulada:.2f} m"
+            f"Distancia: {distancia:.2f} m"
         )
 
         procesados = (
@@ -2160,6 +2407,10 @@ class VentanaPrincipal(QMainWindow):
 
         self.lbl_pedidos.setText(
             f"Pedidos: {procesados}/{len(self.pedidos)}"
+        )
+        self.lbl_replanificaciones.setText(
+            f"Recalculos: "
+            f"{self.controlador.total_replanificaciones}"
         )
 
     # ======================================
