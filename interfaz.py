@@ -1,10 +1,14 @@
 
 import sys
 import math
-
+import csv
+from exportacion import Exportador
 from pathlib import Path
 from simulacion import ControladorSimulacion
 from validacion import Validador
+from analisis import AnalizadorEstadistico
+from panel_estadisticas import PanelEstadisticas
+from exportacion import ExportadorSimulacion
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import (
@@ -39,7 +43,13 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QTabWidget,
     QScrollArea,
-    QSizePolicy, QSlider,QGraphicsRectItem
+    QSizePolicy,
+    QSlider,
+    QGraphicsRectItem,
+    QComboBox,
+    QDoubleSpinBox,
+    QGroupBox,
+    QGridLayout
 )
 
 from almacen import Almacen
@@ -194,7 +204,7 @@ class VentanaPrincipal(QMainWindow):
         self.validador = Validador(
             self.almacen
         )
-
+        self.version_historial_mostrada = None
         self.crear_interfaz()
 
         self.cargar_plano()
@@ -211,6 +221,7 @@ class VentanaPrincipal(QMainWindow):
         self.conectar_simulacion()
 
         self.actualizar_botones_simulacion()
+        self.panel_estadisticas.actualizar()
 
         self.statusBar().showMessage(
             "Sistema preparado"
@@ -840,6 +851,7 @@ class VentanaPrincipal(QMainWindow):
 
             # Actualizar conexiones
             self.actualizar_conexiones()
+            self.cargar_datos_conexion()
 
             # Actualizar panel
             self.actualizar_informacion()
@@ -1263,6 +1275,7 @@ class VentanaPrincipal(QMainWindow):
             self.item_carga.setVisible(False)
 
             self.actualizar_botones_simulacion()
+            self.panel_estadisticas.actualizar()
 
             self.statusBar().showMessage(
                 f"{len(self.pedidos)} pedidos cargados "
@@ -1339,47 +1352,298 @@ class VentanaPrincipal(QMainWindow):
         )
 
 
+
     def crear_pagina_red(self):
 
         pagina = QWidget()
 
         layout = QVBoxLayout(pagina)
 
-        layout.setContentsMargins(
-            20, 20, 20, 20
-        )
+        layout.setContentsMargins(15, 15, 15, 15)
+        layout.setSpacing(12)
 
-        titulo = QLabel(
-            "ADMINISTRACION DE RED"
-        )
-
+        titulo = QLabel("ADMINISTRACION DE RED")
         titulo.setObjectName("titulo_panel")
-
-        descripcion = QLabel(
-            "Gestion de actualizaciones, "
-            "disponibilidad de vertices, "
-            "conexiones y pesos del grafo."
-        )
-
-        descripcion.setWordWrap(True)
 
         layout.addWidget(titulo)
 
-        layout.addWidget(descripcion)
+        # ==================================
+        # INDICADORES GENERALES
+        # ==================================
 
-        boton_restablecer = QPushButton(
+        indicadores = QGroupBox("Estado de la red")
+
+        grid = QGridLayout(indicadores)
+
+        self.red_lbl_version = QLabel()
+        self.red_lbl_habilitados = QLabel()
+        self.red_lbl_bloqueados = QLabel()
+        self.red_lbl_aristas = QLabel()
+
+        grid.addWidget(self.red_lbl_version, 0, 0)
+        grid.addWidget(self.red_lbl_habilitados, 0, 1)
+        grid.addWidget(self.red_lbl_bloqueados, 1, 0)
+        grid.addWidget(self.red_lbl_aristas, 1, 1)
+
+        layout.addWidget(indicadores)
+
+        # ==================================
+        # ADMINISTRACION DE CONEXIONES
+        # ==================================
+
+        grupo = QGroupBox("Modificar conexion")
+
+        controles = QGridLayout(grupo)
+
+        self.combo_origen = QComboBox()
+        self.combo_destino = QComboBox()
+
+        self.spin_peso = QDoubleSpinBox()
+
+        self.spin_peso.setDecimals(6)
+
+        self.spin_peso.setRange(
+            0.000001, 1000000.0
+        )
+
+        self.spin_peso.setSingleStep(0.5)
+        self.spin_peso.setSuffix(" m")
+
+        self.red_lbl_estado_conexion = QLabel(
+            "Selecciona una conexion"
+        )
+
+        self.red_lbl_estado_conexion.setWordWrap(True)
+
+        controles.addWidget(QLabel("Origen:"), 0, 0)
+        controles.addWidget(self.combo_origen, 0, 1)
+
+        controles.addWidget(QLabel("Destino:"), 0, 2)
+        controles.addWidget(self.combo_destino, 0, 3)
+
+        controles.addWidget(
+            self.red_lbl_estado_conexion,
+            1, 0, 1, 4
+        )
+
+        controles.addWidget(
+            QLabel("Nuevo peso:"), 2, 0
+        )
+
+        controles.addWidget(self.spin_peso, 2, 1)
+
+        self.btn_bloquear_conexion = QPushButton(
+            "Bloquear conexion"
+        )
+
+        self.btn_habilitar_conexion = QPushButton(
+            "Habilitar conexion"
+        )
+
+        self.btn_cambiar_peso = QPushButton(
+            "Cambiar peso"
+        )
+
+        controles.addWidget(
+            self.btn_bloquear_conexion, 3, 0, 1, 2
+        )
+
+        controles.addWidget(
+            self.btn_habilitar_conexion, 3, 2, 1, 2
+        )
+
+        controles.addWidget(
+            self.btn_cambiar_peso, 4, 0, 1, 4
+        )
+
+        layout.addWidget(grupo)
+
+        # ==================================
+        # HISTORIAL DE MODIFICACIONES
+        # ==================================
+
+        titulo_historial = QLabel(
+            "HISTORIAL DE MODIFICACIONES"
+        )
+
+        titulo_historial.setObjectName("titulo_panel")
+
+        layout.addWidget(titulo_historial)
+
+        self.tabla_red = QTableWidget()
+
+        self.tabla_red.setColumnCount(5)
+
+        self.tabla_red.setHorizontalHeaderLabels([
+            "Version",
+            "Operacion",
+            "Nodo 1",
+            "Nodo 2",
+            "Peso"
+        ])
+
+        self.tabla_red.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+
+        self.tabla_red.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+
+        self.tabla_red.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+
+        self.tabla_red.verticalHeader().setVisible(False)
+
+        self.tabla_red.setAlternatingRowColors(True)
+
+        layout.addWidget(
+            self.tabla_red,
+            stretch=1
+        )
+
+        # ==================================
+        # CONTROLES INFERIORES
+        # ==================================
+
+        botones = QHBoxLayout()
+
+        self.btn_cargar_actualizaciones = QPushButton(
+            "Cargar actualizaciones CSV"
+        )
+
+        self.btn_exportar_red = QPushButton(
+            "Exportar historial"
+        )
+
+        self.btn_restablecer_red = QPushButton(
             "Restablecer almacen"
         )
 
-        boton_restablecer.clicked.connect(
+        botones.addWidget(self.btn_cargar_actualizaciones)
+        botones.addWidget(self.btn_exportar_red)
+        botones.addWidget(self.btn_restablecer_red)
+
+        layout.addLayout(botones)
+
+        # ==================================
+        # CONECTAR EVENTOS
+        # ==================================
+
+        self.combo_origen.currentTextChanged.connect(
+            self.cargar_destinos_conexion
+        )
+
+        self.combo_destino.currentTextChanged.connect(
+            self.cargar_datos_conexion
+        )
+
+        self.btn_bloquear_conexion.clicked.connect(
+            lambda: self.modificar_conexion("BLOQUEAR")
+        )
+
+        self.btn_habilitar_conexion.clicked.connect(
+            lambda: self.modificar_conexion("HABILITAR")
+        )
+
+        self.btn_cambiar_peso.clicked.connect(
+            lambda: self.modificar_conexion("PESO")
+        )
+
+        self.btn_cargar_actualizaciones.clicked.connect(
+            self.cargar_actualizaciones_red
+        )
+
+        self.btn_exportar_red.clicked.connect(
+            self.exportar_historial_red
+        )
+
+        self.btn_restablecer_red.clicked.connect(
             self.restablecer_red
         )
 
-        layout.addWidget(boton_restablecer)
+        # Cargar conexiones registradas
+        nodos = {
+            nodo
+            for arista in self.almacen.conexiones
+            for nodo in arista
+        }
 
-        layout.addStretch()
+        self.combo_origen.addItems(
+            sorted(nodos, key=lambda n: int(n[2:]))
+        )
+
+        self.cargar_destinos_conexion(
+            self.combo_origen.currentText()
+        )
 
         return pagina
+
+
+    def cargar_destinos_conexion(self, origen):
+
+        destinos = []
+
+        for nodo1, nodo2 in self.almacen.conexiones:
+
+            if nodo1 == origen:
+
+                destinos.append(nodo2)
+
+            elif nodo2 == origen:
+
+                destinos.append(nodo1)
+
+        destinos = sorted(
+            set(destinos),
+            key=lambda n: int(n[2:])
+        )
+
+        self.combo_destino.blockSignals(True)
+
+        self.combo_destino.clear()
+
+        self.combo_destino.addItems(destinos)
+
+        self.combo_destino.blockSignals(False)
+
+        self.cargar_datos_conexion()
+
+    def obtener_conexion_seleccionada(self):
+
+        origen = self.combo_origen.currentText()
+
+        destino = self.combo_destino.currentText()
+
+        if not origen or not destino:
+            return None
+
+        arista = tuple(
+            sorted((origen, destino))
+        )
+
+        if arista not in self.almacen.conexiones:
+            return None
+
+        return arista
+
+
+    def cargar_datos_conexion(self, *_):
+
+        arista = self.obtener_conexion_seleccionada()
+
+        if arista is not None:
+
+            datos = self.almacen.conexiones[arista]
+
+            self.spin_peso.setValue(
+                datos["peso"]
+            )
+
+        self.actualizar_estado_conexion()
+
+
 
 
     def cambiar_pestana(self, indice):
@@ -1396,11 +1660,20 @@ class VentanaPrincipal(QMainWindow):
 
             self.actualizar_indicadores_pedidos()
 
+        elif pagina == self.pagina_estadisticas:
+
+            self.panel_estadisticas.actualizar()
+
+        elif pagina == self.pagina_red:
+
+            self.actualizar_panel_red()
+
         nombre = self.pestanas.tabText(indice)
 
         self.statusBar().showMessage(
             f"Seccion actual: {nombre}"
         )
+
 
 
 
@@ -1547,6 +1820,711 @@ class VentanaPrincipal(QMainWindow):
         self.statusBar().showMessage(
             mensaje
         )
+
+
+    def actualizar_estado_conexion(self):
+
+        arista = self.obtener_conexion_seleccionada()
+
+        if arista is None:
+
+            self.red_lbl_estado_conexion.setText(
+                "No existe una conexion seleccionada"
+            )
+
+            self.btn_bloquear_conexion.setEnabled(False)
+            self.btn_habilitar_conexion.setEnabled(False)
+            self.btn_cambiar_peso.setEnabled(False)
+            self.spin_peso.setEnabled(False)
+
+            return
+
+        origen, destino = arista
+
+        datos = self.almacen.conexiones[arista]
+
+        disponible = datos["disponible"]
+
+        reservada = (
+            self.controlador.conexion_reservada(
+                origen, destino
+            )
+        )
+
+        transitable = (
+            destino in self.almacen.grafo.get(
+                origen, {}
+            )
+        )
+
+        if reservada:
+
+            estado = "RESERVADA POR EL ROBOT"
+            color = "#fbbf24"
+
+        elif not disponible:
+
+            estado = "CONEXION BLOQUEADA"
+            color = "#f87171"
+
+        elif not transitable:
+
+            estado = "HABILITADA, PERO CON NODO BLOQUEADO"
+            color = "#fbbf24"
+
+        else:
+
+            estado = "CONEXION TRANSITABLE"
+            color = "#4ade80"
+
+        self.red_lbl_estado_conexion.setText(
+            f"{origen} <-> {destino} | "
+            f"Peso actual: {datos['peso']:.2f} m\n"
+            f"Estado: {estado}"
+        )
+
+        self.red_lbl_estado_conexion.setStyleSheet(
+            f"color: {color};"
+        )
+
+        self.btn_bloquear_conexion.setEnabled(
+            disponible and not reservada
+        )
+
+        self.btn_habilitar_conexion.setEnabled(
+            not disponible and not reservada
+        )
+
+        self.btn_cambiar_peso.setEnabled(
+            not reservada
+        )
+
+        self.spin_peso.setEnabled(
+            not reservada
+        )
+
+
+    def aplicar_operacion_red(
+            self, operacion,
+            nodo1, nodo2=None, peso=None):
+
+        # Operaciones sobre vertices
+        if operacion == "BLOQUEAR_NODO":
+
+            if nodo1 in self.controlador.nodos_reservados():
+
+                raise ValueError(
+                    f"El nodo {nodo1} esta reservado"
+                )
+
+            self.almacen.bloquear_nodo(nodo1)
+
+        elif operacion == "HABILITAR_NODO":
+
+            self.almacen.habilitar_nodo(nodo1)
+
+        # Operaciones sobre conexiones
+        elif operacion in (
+                "BLOQUEAR_CONEXION",
+                "HABILITAR_CONEXION",
+                "CAMBIAR_PESO"):
+
+            arista = tuple(
+                sorted((nodo1, nodo2))
+            )
+
+            if arista not in self.almacen.conexiones:
+
+                raise ValueError(
+                    "La conexion no existe"
+                )
+
+            if self.controlador.conexion_reservada(
+                    nodo1, nodo2):
+
+                raise ValueError(
+                    "La conexion esta reservada "
+                    "por el robot"
+                )
+
+            if operacion == "BLOQUEAR_CONEXION":
+
+                self.almacen.bloquear_conexion(
+                    nodo1, nodo2
+                )
+
+            elif operacion == "HABILITAR_CONEXION":
+
+                self.almacen.habilitar_conexion(
+                    nodo1, nodo2
+                )
+
+            else:
+
+                if (
+                    peso is None
+                    or not math.isfinite(peso)
+                    or peso <= 0
+                ):
+
+                    raise ValueError(
+                        "El peso debe ser positivo y finito"
+                    )
+
+                self.almacen.cambiar_peso(
+                    nodo1, nodo2, peso
+                )
+
+        else:
+
+            raise ValueError(
+                f"Operacion desconocida: {operacion}"
+            )
+
+    def sincronizar_red_grafica(self):
+
+        for nodo in self.almacen.vertices:
+
+            self.actualizar_vertice(nodo)
+
+        self.actualizar_conexiones()
+
+        if self.controlador.activo:
+
+            self.limpiar_rutas()
+
+        self.actualizar_informacion()
+
+        self.actualizar_panel_red()
+
+
+    def modificar_conexion(self, accion):
+
+        arista = self.obtener_conexion_seleccionada()
+
+        if arista is None:
+            return
+
+        origen, destino = arista
+
+        operaciones = {
+            "BLOQUEAR": "BLOQUEAR_CONEXION",
+            "HABILITAR": "HABILITAR_CONEXION",
+            "PESO": "CAMBIAR_PESO"
+        }
+
+        try:
+
+            version_anterior = (
+                self.almacen.version_red
+            )
+
+            self.aplicar_operacion_red(
+                operaciones[accion],
+                origen,
+                destino,
+                self.spin_peso.value()
+            )
+
+            cambio = (
+                self.almacen.version_red
+                != version_anterior
+            )
+
+            if cambio:
+
+                self.sincronizar_red_grafica()
+
+                mensaje = (
+                    f"{operaciones[accion]} | "
+                    f"{origen} <-> {destino} | "
+                    f"Version: {self.almacen.version_red}"
+                )
+
+            else:
+
+                mensaje = "La red no ha cambiado"
+
+            self.cargar_datos_conexion()
+
+            self.statusBar().showMessage(mensaje)
+
+        except ValueError as error:
+
+            QMessageBox.warning(
+                self,
+                "Operacion no permitida",
+                str(error)
+            )
+
+
+    def actualizar_historial_red(self):
+
+        historial = (
+            self.almacen.historial_actualizaciones
+        )
+
+        self.tabla_red.setRowCount(
+            len(historial)
+        )
+
+        for fila, registro in enumerate(historial):
+
+            valores = [
+                registro.get("version", ""),
+                registro.get("operacion", ""),
+                registro.get("nodo1", ""),
+                registro.get("nodo2", ""),
+                registro.get("peso", "")
+            ]
+
+            for columna, valor in enumerate(valores):
+
+                texto = (
+                    str(valor)
+                    if valor is not None else "-"
+                )
+
+                item = QTableWidgetItem(texto)
+
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
+
+                if columna == 1:
+
+                    operacion = str(valor)
+
+                    if operacion.startswith("BLOQUEAR"):
+
+                        color = "#f87171"
+
+                    elif operacion.startswith("HABILITAR"):
+
+                        color = "#4ade80"
+
+                    elif operacion == "CAMBIAR_PESO":
+
+                        color = "#fbbf24"
+
+                    else:
+
+                        color = "#60a5fa"
+
+                    item.setForeground(
+                        QBrush(QColor(color))
+                    )
+
+                self.tabla_red.setItem(
+                    fila,
+                    columna,
+                    item
+                )
+
+        if historial:
+
+            self.tabla_red.scrollToBottom()
+
+
+
+    def actualizar_panel_red(self):
+
+        habilitados = sum(
+            self.almacen.disponibilidad.values()
+        )
+
+        bloqueados = (
+            len(self.almacen.vertices)
+            - habilitados
+        )
+
+        aristas = sum(
+            len(vecinos)
+            for vecinos in self.almacen.grafo.values()
+        ) // 2
+
+        version = self.almacen.version_red
+
+        self.red_lbl_version.setText(
+            f"Version de red: {version}"
+        )
+
+        self.red_lbl_habilitados.setText(
+            f"Nodos habilitados: {habilitados}"
+        )
+
+        self.red_lbl_bloqueados.setText(
+            f"Nodos bloqueados: {bloqueados}"
+        )
+
+        self.red_lbl_aristas.setText(
+            f"Conexiones transitables: {aristas}"
+        )
+
+        if self.version_historial_mostrada != version:
+
+            self.actualizar_historial_red()
+
+            self.version_historial_mostrada = version
+
+        self.actualizar_estado_conexion()
+
+        activo = self.controlador.activo
+
+        self.btn_cargar_actualizaciones.setEnabled(
+            not activo
+        )
+
+        self.btn_restablecer_red.setEnabled(
+            not activo
+        )
+
+
+    def leer_actualizaciones_red(self, archivo):
+
+        instrucciones = []
+
+        operaciones_nodo = {
+            "BLOQUEAR_NODO",
+            "HABILITAR_NODO"
+        }
+
+        operaciones_conexion = {
+            "BLOQUEAR_CONEXION",
+            "HABILITAR_CONEXION",
+            "CAMBIAR_PESO"
+        }
+
+        with open(
+            archivo,
+            "r",
+            encoding="utf-8-sig",
+            newline=""
+        ) as file:
+
+            lector = csv.DictReader(
+                file,
+                delimiter=";"
+            )
+
+            requeridos = {
+                "operacion",
+                "nodo1",
+                "nodo2",
+                "peso"
+            }
+
+            if (
+                not lector.fieldnames
+                or not requeridos.issubset(
+                    lector.fieldnames
+                )
+            ):
+
+                raise ValueError(
+                    "Encabezados requeridos: "
+                    "operacion;nodo1;nodo2;peso"
+                )
+
+            for fila in lector:
+
+                linea = lector.line_num
+
+                if (
+                    None in fila
+                    or any(
+                        fila.get(campo) is None
+                        for campo in requeridos
+                    )
+                ):
+
+                    raise ValueError(
+                        f"Linea {linea}: formato incorrecto"
+                    )
+
+                operacion = (
+                    fila["operacion"].strip().upper()
+                )
+
+                nodo1 = fila["nodo1"].strip()
+                nodo2 = fila["nodo2"].strip()
+
+                texto_peso = fila["peso"].strip()
+
+                peso = None
+
+                if operacion not in (
+                    operaciones_nodo
+                    | operaciones_conexion
+                ):
+
+                    raise ValueError(
+                        f"Linea {linea}: operacion invalida"
+                    )
+
+                if nodo1 not in self.almacen.vertices:
+
+                    raise ValueError(
+                        f"Linea {linea}: nodo inexistente"
+                    )
+
+                if operacion in operaciones_nodo:
+
+                    if nodo2 or texto_peso:
+
+                        raise ValueError(
+                            f"Linea {linea}: campos sobrantes"
+                        )
+
+                else:
+
+                    if nodo2 not in self.almacen.vertices:
+
+                        raise ValueError(
+                            f"Linea {linea}: destino invalido"
+                        )
+
+                    arista = tuple(
+                        sorted((nodo1, nodo2))
+                    )
+
+                    if arista not in self.almacen.conexiones:
+
+                        raise ValueError(
+                            f"Linea {linea}: "
+                            "conexion inexistente"
+                        )
+
+                    if (
+                        operacion != "CAMBIAR_PESO"
+                        and texto_peso
+                    ):
+
+                        raise ValueError(
+                            f"Linea {linea}: peso inesperado"
+                        )
+
+                if operacion == "CAMBIAR_PESO":
+
+                    try:
+
+                        peso = float(
+                            texto_peso.replace(",", ".")
+                        )
+
+                    except ValueError:
+
+                        raise ValueError(
+                            f"Linea {linea}: peso invalido"
+                        )
+
+                    if not math.isfinite(peso) or peso <= 0:
+
+                        raise ValueError(
+                            f"Linea {linea}: peso no permitido"
+                        )
+
+                instrucciones.append({
+                    "linea": linea,
+                    "operacion": operacion,
+                    "nodo1": nodo1,
+                    "nodo2": nodo2 or None,
+                    "peso": peso
+                })
+
+        return instrucciones
+
+
+    def cargar_actualizaciones_red(self):
+
+        if self.controlador.activo:
+
+            QMessageBox.warning(
+                self,
+                "Simulacion activa",
+                "Finaliza o reinicia la simulacion "
+                "antes de cargar actualizaciones masivas."
+            )
+
+            return
+
+        base = Path(__file__).resolve().parent
+
+        ruta, _ = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar actualizaciones",
+            str(base / "datos"),
+            "Archivos CSV (*.csv)"
+        )
+
+        if not ruta:
+            return
+
+        try:
+
+            instrucciones = (
+                self.leer_actualizaciones_red(ruta)
+            )
+
+            if not instrucciones:
+
+                raise ValueError(
+                    "El archivo no contiene instrucciones"
+                )
+
+        except (OSError, ValueError, csv.Error) as error:
+
+            QMessageBox.critical(
+                self,
+                "Error de lectura",
+                str(error)
+            )
+
+            return
+
+        respuesta = QMessageBox.question(
+            self,
+            "Confirmar actualizaciones",
+            f"Se ejecutaran {len(instrucciones)} "
+            "instrucciones sobre la red.\n"
+            "Desea continuar?",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+
+        aplicadas = 0
+        sin_cambios = 0
+        rechazadas = []
+
+        for registro in instrucciones:
+
+            version_anterior = (
+                self.almacen.version_red
+            )
+
+            try:
+
+                self.aplicar_operacion_red(
+                    registro["operacion"],
+                    registro["nodo1"],
+                    registro["nodo2"],
+                    registro["peso"]
+                )
+
+                if (
+                    self.almacen.version_red
+                    != version_anterior
+                ):
+
+                    aplicadas += 1
+
+                else:
+
+                    sin_cambios += 1
+
+            except ValueError as error:
+
+                rechazadas.append(
+                    f"Linea {registro['linea']}: {error}"
+                )
+
+        self.sincronizar_red_grafica()
+
+        self.cargar_datos_conexion()
+
+        mensaje = (
+            f"Instrucciones: {len(instrucciones)}\n"
+            f"Aplicadas: {aplicadas}\n"
+            f"Sin cambios: {sin_cambios}\n"
+            f"Rechazadas: {len(rechazadas)}"
+        )
+
+        if rechazadas:
+
+            mensaje += (
+                "\n\nDETALLE DE RECHAZOS:\n"
+                + "\n".join(rechazadas[:10])
+            )
+
+            if len(rechazadas) > 10:
+
+                mensaje += "\n... y otros rechazos."
+
+        QMessageBox.information(
+            self,
+            "Resultado de actualizaciones",
+            mensaje
+        )
+
+        self.statusBar().showMessage(
+            f"Actualizaciones aplicadas: {aplicadas}"
+        )
+
+
+    def exportar_historial_red(self):
+
+        base = Path(__file__).resolve().parent
+
+        directorio = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de exportacion",
+            str(base)
+        )
+
+        if not directorio:
+            return
+
+        archivo = (
+            Path(directorio) / "historial_red.csv"
+        )
+
+        if archivo.exists():
+
+            respuesta = QMessageBox.question(
+                self,
+                "Confirmar reemplazo",
+                "El archivo historial_red.csv ya existe.\n"
+                "Desea sobrescribirlo?",
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No
+            )
+
+            if respuesta != QMessageBox.StandardButton.Yes:
+                return
+
+        try:
+
+            exportador = Exportador(directorio)
+
+            archivo = exportador.exportar_actualizaciones(
+                self.almacen
+            )
+
+            QMessageBox.information(
+                self,
+                "Exportacion completada",
+                f"Historial guardado en:\n{archivo}"
+            )
+
+        except (OSError, ValueError) as error:
+
+            QMessageBox.critical(
+                self,
+                "Error de exportacion",
+                str(error)
+            )
+
+
+
+
+
+
+
 
 
     def validar_resultado_dinamico(self, resultado):
@@ -1871,35 +2849,11 @@ class VentanaPrincipal(QMainWindow):
 
     def crear_pagina_estadisticas(self):
 
-        pagina = QWidget()
-
-        layout = QVBoxLayout(pagina)
-
-        layout.setContentsMargins(
-            20, 20, 20, 20
+        self.panel_estadisticas = PanelEstadisticas(
+            self
         )
 
-        titulo = QLabel(
-            "ESTADISTICAS DE SIMULACION"
-        )
-
-        titulo.setObjectName("titulo_panel")
-
-        descripcion = QLabel(
-            "En este apartado se mostraran las "
-            "estadisticas de rendimiento, "
-            "validaciones y resultados del robot."
-        )
-
-        descripcion.setWordWrap(True)
-
-        layout.addWidget(titulo)
-
-        layout.addWidget(descripcion)
-
-        layout.addStretch()
-
-        return pagina
+        return self.panel_estadisticas
 
 
     # ======================================
@@ -2012,6 +2966,12 @@ class VentanaPrincipal(QMainWindow):
         self.lbl_distancia.setText(
             f"Distancia: {distancia:.2f} m"
         )
+        if (
+            self.pestanas.currentWidget()
+            == self.pagina_red
+        ):
+
+            self.actualizar_estado_conexion()
 
 
 
@@ -2159,6 +3119,167 @@ class VentanaPrincipal(QMainWindow):
         self.btn_cargar_pedidos.setEnabled(
             not activo
         )
+        if hasattr(self, "tabla_red"):
+
+            self.actualizar_panel_red()
+        if hasattr(self, "panel_estadisticas"):
+
+            puede_exportar = (
+                bool(self.robot.historial)
+                and not self.controlador.activo
+            )
+
+            self.panel_estadisticas.btn_exportar.setEnabled(
+                puede_exportar
+            )
+
+            self.panel_estadisticas.btn_exportar_graficas.setEnabled(
+                puede_exportar
+            )
+
+
+    def exportar_resultados_simulacion(self):
+
+        if self.controlador.activo:
+
+            QMessageBox.warning(
+                self,
+                "Simulacion activa",
+                "Finaliza la simulacion antes "
+                "de exportar los resultados."
+            )
+
+            return
+
+        if not self.robot.historial:
+
+            QMessageBox.warning(
+                self,
+                "Sin resultados",
+                "No existen pedidos procesados."
+            )
+
+            return
+
+        base = Path(__file__).resolve().parent
+
+        carpeta_resultados = base / "resultados"
+
+        try:
+
+            carpeta_resultados.mkdir(
+                parents=True,
+                exist_ok=True
+            )
+
+        except OSError as error:
+
+            QMessageBox.critical(
+                self,
+                "Error",
+                str(error)
+            )
+
+            return
+
+        directorio = QFileDialog.getExistingDirectory(
+            self,
+            "Seleccionar carpeta de resultados",
+            str(carpeta_resultados)
+        )
+
+        if not directorio:
+            return
+
+        try:
+
+            resumen = AnalizadorEstadistico.calcular(
+                self.robot.historial,
+                self.validaciones,
+                len(self.pedidos)
+            )
+
+            # Informacion adicional del escenario
+            resumen["archivo_pedidos"] = (
+                self.archivo_pedidos.name
+            )
+
+            resumen["version_red_final"] = (
+                self.almacen.version_red
+            )
+
+            resumen["vertices_totales"] = (
+                len(self.almacen.vertices)
+            )
+
+            resumen["vertices_habilitados_final"] = (
+                sum(
+                    self.almacen.disponibilidad.values()
+                )
+            )
+
+            resumen["conexiones_activas_final"] = (
+                sum(
+                    len(vecinos)
+                    for vecinos
+                    in self.almacen.grafo.values()
+                ) // 2
+            )
+
+            resumen["robot"] = (
+                self.robot.identificador
+            )
+
+            resumen["posicion_final"] = (
+                self.robot.posicion_actual
+            )
+
+            # Crear carpeta independiente
+            exportador = ExportadorSimulacion(
+                directorio
+            )
+
+            carpeta = exportador.exportar_todo(
+                self.almacen,
+                self.robot.historial,
+                self.validaciones,
+                resumen,
+                self.pedidos
+            )
+
+            # Guardar tambien las graficas
+            self.panel_estadisticas.actualizar()
+
+            self.panel_estadisticas.figura.savefig(
+                carpeta / "estadisticas.png",
+                dpi=300,
+                facecolor="#111827",
+                bbox_inches="tight"
+            )
+
+            QMessageBox.information(
+                self,
+                "Exportacion completada",
+                f"Resultados guardados correctamente.\n\n"
+                f"Carpeta:\n{carpeta}\n\n"
+                "Se exportaron los archivos CSV "
+                "y las graficas de la simulacion."
+            )
+
+            self.statusBar().showMessage(
+                "Resultados exportados correctamente"
+            )
+
+        except (OSError, ValueError, TypeError) as error:
+
+            QMessageBox.critical(
+                self,
+                "Error de exportacion",
+                f"{error}\n\n"
+                "Es posible que algunos archivos "
+                "se hayan generado parcialmente."
+            )
+
 
 
     def reiniciar_simulacion(self):
@@ -2195,6 +3316,7 @@ class VentanaPrincipal(QMainWindow):
             self.actualizar_informacion()
 
             self.actualizar_botones_simulacion()
+            self.panel_estadisticas.actualizar()
 
             self.statusBar().showMessage(
                 "Simulacion reiniciada"
@@ -2257,6 +3379,12 @@ class VentanaPrincipal(QMainWindow):
             f"Pedido {resultado['pedido']} | "
             f"{resultado['estado']} | {mensaje}"
         )
+        if (
+            self.pestanas.currentWidget()
+            == self.pagina_estadisticas
+        ):
+
+            self.panel_estadisticas.actualizar()
 
 
     def terminar_simulacion(self):
@@ -2270,6 +3398,7 @@ class VentanaPrincipal(QMainWindow):
         self.actualizar_indicadores_pedidos()
 
         self.actualizar_botones_simulacion()
+        self.panel_estadisticas.actualizar()
 
         correctos = sum(
             v["correcto"]
@@ -2412,6 +3541,10 @@ class VentanaPrincipal(QMainWindow):
             f"Recalculos: "
             f"{self.controlador.total_replanificaciones}"
         )
+
+        if hasattr(self, "tabla_red"):
+
+            self.actualizar_panel_red()
 
     # ======================================
     # ESTILOS GRAFICOS
@@ -2633,6 +3766,74 @@ class VentanaPrincipal(QMainWindow):
             QSlider::handle:horizontal:hover {
                 background: #93c5fd;
             }
+            
+            QGroupBox {
+                background-color: #1e293b;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                margin-top: 16px;
+                padding: 14px;
+                font-weight: bold;
+            }
+            
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                subcontrol-position: top left;
+                left: 12px;
+                padding: 0 6px;
+                color: #60a5fa;
+            }
+            
+            QComboBox, QDoubleSpinBox {
+                background-color: #0f172a;
+                color: #e2e8f0;
+                border: 1px solid #475569;
+                border-radius: 5px;
+                padding: 6px 10px;
+                min-height: 26px;
+            }
+            
+            QComboBox:hover, QDoubleSpinBox:hover {
+                border: 1px solid #60a5fa;
+            }
+            
+            QComboBox:focus, QDoubleSpinBox:focus {
+                border: 1px solid #2563eb;
+            }
+            
+            QComboBox QAbstractItemView {
+                background-color: #1e293b;
+                color: #e2e8f0;
+                selection-background-color: #2563eb;
+                selection-color: white;
+                border: 1px solid #475569;
+            }
+            
+            QComboBox:disabled, QDoubleSpinBox:disabled {
+                background-color: #334155;
+                color: #64748b;
+            }
+            QFrame#tarjeta_estadistica {
+                background-color: #1e293b;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                padding: 10px;
+                min-height: 80px;
+            }
+            
+            QFrame#tarjeta_estadistica QLabel {
+                background-color: transparent;
+            }
+            
+            QScrollArea {
+                background-color: #111827;
+                border: none;
+            }
+            
+            QScrollArea > QWidget > QWidget {
+                background-color: #111827;
+            }
+
 
 
         """)

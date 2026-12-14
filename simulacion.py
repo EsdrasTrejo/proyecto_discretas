@@ -509,6 +509,43 @@ class ControladorSimulacion(QObject):
             registro
         )
 
+
+    def arista_reservada(self):
+
+        if not self.activo:
+            return None
+
+        if self.resultado_actual is None:
+            return None
+
+        if not self.en_movimiento_entre_nodos():
+            return None
+
+        if self.indice_arista >= len(self.ruta_actual) - 1:
+            return None
+
+        origen = self.ruta_actual[
+            self.indice_arista
+        ]
+
+        destino = self.ruta_actual[
+            self.indice_arista + 1
+        ]
+
+        return tuple(
+            sorted((origen, destino))
+        )
+
+    def conexion_reservada(self, origen, destino):
+
+        arista = tuple(
+            sorted((origen, destino))
+        )
+
+        return arista == self.arista_reservada()
+
+
+
     def obtener_distancia_actual(self):
 
         distancia = self.robot.distancia_acumulada
