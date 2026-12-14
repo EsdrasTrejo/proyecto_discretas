@@ -25,7 +25,9 @@ from PySide6.QtWidgets import (
     QFrame,
     QCheckBox,
     QPushButton,
-    QMessageBox
+    QMessageBox,
+    QGraphicsEllipseItem,
+    QMenu
 )
 
 from almacen import Almacen
@@ -36,6 +38,41 @@ from pedidos import cargar_pedidos
 # ==========================================
 # VISTA GRAFICA DEL ALMACEN
 # ==========================================
+
+class VerticeGrafico(QGraphicsEllipseItem):
+
+    def __init__(self, nodo, x, y, radio, ventana):
+
+        super().__init__(
+            -radio,
+            -radio,
+            radio * 2,
+            radio * 2
+        )
+
+        self.nodo = nodo
+        self.ventana = ventana
+
+        self.setPos(x, y)
+
+        self.setZValue(2)
+
+        self.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+
+        self.setAcceptedMouseButtons(
+            Qt.MouseButton.RightButton
+        )
+
+    def contextMenuEvent(self, event):
+
+        self.ventana.mostrar_menu_vertice(
+            self.nodo,
+            event.screenPos()
+        )
+
+        event.accept()
 
 class VistaAlmacen(QGraphicsView):
 
@@ -278,6 +315,15 @@ class VentanaPrincipal(QMainWindow):
         )
 
         layout.addWidget(boton_ajustar)
+        boton_restablecer = QPushButton(
+            "Restablecer almacen"
+        )
+
+        boton_restablecer.clicked.connect(
+            self.restablecer_red
+        )
+
+        layout.addWidget(boton_restablecer)
 
         # Leyenda
         layout.addSpacing(20)
@@ -392,16 +438,15 @@ class VentanaPrincipal(QMainWindow):
     # DIBUJAR VERTICES
     # ======================================
 
+
     def dibujar_vertices(self):
 
         radio = 9
 
         borde = QPen(QColor("#ffffff"))
-
         borde.setWidthF(1.5)
 
         fuente = QFont("Arial", 9)
-
         fuente.setBold(True)
 
         for nodo in sorted(
@@ -409,50 +454,29 @@ class VentanaPrincipal(QMainWindow):
             key=lambda n: int(n[2:])
         ):
 
-            x, y = self.almacen.obtener_posicion(
-                nodo
+            x, y = self.almacen.obtener_posicion(nodo)
+
+            # Crear vertice interactivo
+            circulo = VerticeGrafico(
+                nodo,
+                x,
+                y,
+                radio,
+                self
             )
 
-            disponible = self.almacen.disponibilidad[
-                nodo
-            ]
+            circulo.setPen(borde)
 
-            if disponible:
-                color = QColor("#16a34a")
-                estado = "HABILITADO"
+            # Agregar el circulo a la escena
+            self.escena.addItem(circulo)
 
-            else:
-                color = QColor("#dc2626")
-                estado = "BLOQUEADO"
-
-            circulo = self.escena.addEllipse(
-                x - radio,
-                y - radio,
-                radio * 2,
-                radio * 2,
-                borde,
-                QBrush(color)
-            )
-
-            circulo.setZValue(2)
-
-            fila, columna = (
-                self.almacen.obtener_coordenadas(
-                    nodo
-                )
-            )
-
-            circulo.setToolTip(
-                f"Vertice: {nodo}\n"
-                f"Estado: {estado}\n"
-                f"Fila: {fila}\n"
-                f"Columna: {columna}\n"
-                f"Posicion: ({x}, {y})"
-            )
-
+            # Guardar referencia
             self.items_nodos[nodo] = circulo
 
-            # Etiqueta del vertice
+            # Actualizar color e informacion
+            self.actualizar_vertice(nodo)
+
+            # Crear etiqueta
             etiqueta = self.escena.addSimpleText(
                 nodo,
                 fuente
@@ -469,7 +493,296 @@ class VentanaPrincipal(QMainWindow):
 
             etiqueta.setZValue(3)
 
+            etiqueta.setAcceptedMouseButtons(
+                Qt.MouseButton.NoButton
+            )
+
+            etiqueta.setVisible(
+                self.chk_etiquetas.isChecked()
+            )
+
             self.items_etiquetas[nodo] = etiqueta
+
+
+    def mostrar_menu_vertice(self, nodo, posicion):
+
+        menu = QMenu(self)
+
+        disponible = self.almacen.disponibilidad[nodo]
+
+        permanente = (
+            nodo in self.almacen.bloqueados_fijos
+        )
+
+        ocupado = (
+            nodo == self.robot.posicion_actual
+        )
+
+        # Encabezado del menu
+        titulo = menu.addAction(
+            f"Vertice: {nodo}"
+        )
+
+        titulo.setEnabled(False)
+
+        menu.addSeparator()
+
+        # Opciones
+        accion_bloquear = menu.addAction(
+            "Bloquear vertice"
+        )
+
+        accion_habilitar = menu.addAction(
+            "Habilitar vertice"
+        )
+
+        accion_consultar = menu.addAction(
+            "Consultar informacion"
+        )
+
+        # Restricciones de las operaciones
+        accion_bloquear.setEnabled(
+            disponible and not ocupado
+        )
+
+        accion_habilitar.setEnabled(
+            not disponible and not permanente
+        )
+
+        # Mostrar menu
+        seleccion = menu.exec(posicion)
+
+        if seleccion == accion_bloquear:
+
+            self.cambiar_estado_vertice(
+                nodo,
+                False
+            )
+
+        elif seleccion == accion_habilitar:
+
+            self.cambiar_estado_vertice(
+                nodo,
+                True
+            )
+
+        elif seleccion == accion_consultar:
+
+            self.consultar_vertice(nodo)
+
+
+    def cambiar_estado_vertice(self, nodo, habilitar):
+
+        try:
+
+            if habilitar:
+
+                cambio = self.almacen.habilitar_nodo(
+                    nodo
+                )
+
+                mensaje = f"Vertice {nodo} habilitado"
+
+            else:
+
+                if nodo == self.robot.posicion_actual:
+
+                    raise ValueError(
+                        "No se puede bloquear el "
+                        "vertice ocupado por el robot"
+                    )
+
+                cambio = self.almacen.bloquear_nodo(
+                    nodo
+                )
+
+                mensaje = f"Vertice {nodo} bloqueado"
+
+            if cambio:
+
+                self.actualizar_vertice(nodo)
+
+                self.actualizar_conexiones()
+
+                self.actualizar_informacion()
+
+                self.statusBar().showMessage(
+                    mensaje
+                )
+
+        except ValueError as error:
+
+            QMessageBox.warning(
+                self,
+                "Operacion no permitida",
+                str(error)
+            )
+
+
+    def actualizar_conexiones(self):
+
+        # Eliminar conexiones graficas anteriores
+        for linea in self.items_conexiones:
+
+            self.escena.removeItem(linea)
+
+        # Limpiar referencias
+        self.items_conexiones.clear()
+
+        # Dibujar conexiones del grafo actualizado
+        self.dibujar_conexiones()
+
+        # Conservar preferencia de visualizacion
+        self.mostrar_conexiones(
+            self.chk_conexiones.isChecked()
+        )
+
+
+    def consultar_vertice(self, nodo):
+
+        fila, columna = (
+            self.almacen.obtener_coordenadas(nodo)
+        )
+
+        x, y = self.almacen.obtener_posicion(nodo)
+
+        disponible = self.almacen.disponibilidad[nodo]
+
+        if disponible:
+            estado = "HABILITADO"
+
+        elif nodo in self.almacen.bloqueados_fijos:
+            estado = "BLOQUEO PERMANENTE"
+
+        else:
+            estado = "BLOQUEO TEMPORAL"
+
+        vecinos = self.almacen.grafo.get(
+            nodo,
+            {}
+        )
+
+        informacion = (
+            f"Vertice: {nodo}\n"
+            f"Estado: {estado}\n\n"
+            f"Fila: {fila}\n"
+            f"Columna: {columna}\n"
+            f"Coordenadas: ({x}, {y})\n\n"
+            f"Conexiones activas: {len(vecinos)}\n"
+        )
+
+        if vecinos:
+
+            informacion += "\nVECINOS Y PESOS\n"
+
+            for vecino, peso in vecinos.items():
+
+                informacion += (
+                    f"{vecino}: {peso:.2f} m\n"
+                )
+
+        else:
+
+            informacion += (
+                "\nNo existen conexiones transitables."
+            )
+
+        QMessageBox.information(
+            self,
+            "Informacion del vertice",
+            informacion
+        )
+
+
+
+    def restablecer_red(self):
+
+        respuesta = QMessageBox.question(
+            self,
+            "Restablecer almacen",
+            "Desea recuperar la configuracion "
+            "original de la red?",
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+
+        if respuesta != QMessageBox.StandardButton.Yes:
+            return
+
+        try:
+
+            # Recuperar configuracion original
+            self.almacen.restablecer_almacen()
+
+            # Actualizar todos los vertices
+            for nodo in self.almacen.vertices:
+
+                self.actualizar_vertice(nodo)
+
+            # Actualizar conexiones
+            self.actualizar_conexiones()
+
+            # Actualizar panel
+            self.actualizar_informacion()
+
+            self.statusBar().showMessage(
+                "Configuracion original restaurada"
+            )
+
+        except ValueError as error:
+
+            QMessageBox.warning(
+                self,
+                "Error",
+                str(error)
+            )
+
+
+
+
+
+    def actualizar_vertice(self, nodo):
+
+        circulo = self.items_nodos[nodo]
+
+        disponible = self.almacen.disponibilidad[nodo]
+
+        x, y = self.almacen.obtener_posicion(nodo)
+
+        fila, columna = (
+            self.almacen.obtener_coordenadas(nodo)
+        )
+
+        if disponible:
+
+            color = QColor("#16a34a")
+            estado = "HABILITADO"
+
+        elif nodo in self.almacen.bloqueados_fijos:
+
+            color = QColor("#dc2626")
+            estado = "BLOQUEO PERMANENTE"
+
+        else:
+
+            color = QColor("#dc2626")
+            estado = "BLOQUEO TEMPORAL"
+
+        circulo.setBrush(
+            QBrush(color)
+        )
+
+        circulo.setToolTip(
+            f"Vertice: {nodo}\n"
+            f"Estado: {estado}\n"
+            f"Fila: {fila}\n"
+            f"Columna: {columna}\n"
+            f"Posicion: ({x}, {y})"
+        )
+
+
+
 
     # ======================================
     # DIBUJAR ROBOT
@@ -646,6 +959,37 @@ class VentanaPrincipal(QMainWindow):
 
             QStatusBar {
                 background-color: #1e293b;
+            }
+            QMenu {
+                background-color: #1e293b;
+                color: #e2e8f0;
+                border: 1px solid #475569;
+                padding: 6px;
+            }
+
+            QMenu::item {
+                padding: 9px 24px;
+                border-radius: 4px;
+            }
+
+            QMenu::item:selected {
+                background-color: #2563eb;
+                color: white;
+            }
+
+            QMenu::item:disabled {
+                color: #64748b;
+            }
+
+            QMenu::separator {
+                height: 1px;
+                background-color: #475569;
+                margin: 5px 8px;
+            }
+
+            QPushButton:disabled {
+                background-color: #334155;
+                color: #64748b;
             }
         """)
 
