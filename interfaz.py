@@ -27,7 +27,16 @@ from PySide6.QtWidgets import (
     QPushButton,
     QMessageBox,
     QGraphicsEllipseItem,
-    QMenu
+    QMenu,
+    QFileDialog,
+    QTableWidget,
+    QTableWidgetItem,
+    QHeaderView,
+    QProgressBar,
+    QAbstractItemView,
+    QTabWidget,
+    QScrollArea,
+    QSizePolicy
 )
 
 from almacen import Almacen
@@ -139,6 +148,23 @@ class VentanaPrincipal(QMainWindow):
         self.robot = robot
         self.pedidos = pedidos
         self.ruta_plano = ruta_plano
+        # Gestion de pedidos
+        self.archivo_pedidos = (
+            Path(__file__).resolve().parent
+            / "datos"
+            / "pedidos.csv"
+        )
+
+        self.indice_pedido_actual = 0
+
+        self.estados_pedidos = [
+            "PENDIENTE"
+            for _ in self.pedidos
+        ]
+
+        self.simulacion_activa = False
+
+        self.validaciones = []
 
         # Elementos graficos
         self.items_nodos = {}
@@ -162,6 +188,8 @@ class VentanaPrincipal(QMainWindow):
         self.dibujar_vertices()
         self.dibujar_robot()
 
+        self.llenar_tabla_pedidos()
+
         self.actualizar_informacion()
 
         self.aplicar_estilos()
@@ -174,6 +202,7 @@ class VentanaPrincipal(QMainWindow):
     # ORGANIZACION DE LA INTERFAZ
     # ======================================
 
+
     def crear_interfaz(self):
 
         contenedor = QWidget()
@@ -182,9 +211,14 @@ class VentanaPrincipal(QMainWindow):
 
         layout_principal = QVBoxLayout(contenedor)
 
-        # Encabezado
-        titulo = QLabel("LOGIMAT")
+        layout_principal.setContentsMargins(
+            12, 10, 12, 10
+        )
 
+        layout_principal.setSpacing(10)
+
+        # Encabezado permanente
+        titulo = QLabel("LOGIMAT")
         titulo.setObjectName("titulo")
 
         subtitulo = QLabel(
@@ -194,30 +228,61 @@ class VentanaPrincipal(QMainWindow):
         layout_principal.addWidget(titulo)
         layout_principal.addWidget(subtitulo)
 
-        # Area central
-        layout_central = QHBoxLayout()
+        # Sistema de pestañas
+        self.pestanas = QTabWidget()
 
-        layout_principal.addLayout(
-            layout_central,
+        self.pestanas.setDocumentMode(True)
+
+        self.pestanas.setMovable(False)
+
+        layout_principal.addWidget(
+            self.pestanas,
             stretch=1
         )
 
-        # Escena y vista
-        self.escena = QGraphicsScene()
-
-        self.vista = VistaAlmacen(
-            self.escena
+        # Crear paginas
+        self.pagina_almacen = (
+            self.crear_pagina_almacen()
         )
 
-        layout_central.addWidget(
-            self.vista,
-            stretch=1
+        self.pagina_pedidos = (
+            self.crear_panel_pedidos()
         )
 
-        # Panel lateral
-        panel = self.crear_panel_lateral()
+        self.pagina_estadisticas = (
+            self.crear_pagina_estadisticas()
+        )
 
-        layout_central.addWidget(panel)
+        self.pagina_red = (
+            self.crear_pagina_red()
+        )
+
+        # Incorporar paginas a las pestañas
+        self.pestanas.addTab(
+            self.pagina_almacen,
+            "Almacen"
+        )
+
+        self.pestanas.addTab(
+            self.pagina_pedidos,
+            "Pedidos"
+        )
+
+        self.pestanas.addTab(
+            self.pagina_estadisticas,
+            "Estadisticas"
+        )
+
+        self.pestanas.addTab(
+            self.pagina_red,
+            "Administracion de red"
+        )
+
+        # Detectar cambio de pestaña
+        self.pestanas.currentChanged.connect(
+            self.cambiar_pestana
+        )
+
 
     # ======================================
     # PANEL LATERAL
@@ -229,9 +294,17 @@ class VentanaPrincipal(QMainWindow):
 
         panel.setObjectName("panel")
 
-        panel.setFixedWidth(270)
 
         layout = QVBoxLayout(panel)
+        layout.setContentsMargins(
+            15, 15, 15, 15
+        )
+
+        layout.setSpacing(8)
+
+        layout.setSizeConstraint(
+            QVBoxLayout.SizeConstraint.SetMinimumSize
+        )
 
         titulo = QLabel("PANEL DE CONTROL")
 
@@ -782,6 +855,597 @@ class VentanaPrincipal(QMainWindow):
         )
 
 
+    def crear_panel_pedidos(self):
+
+        panel = QFrame()
+        panel.setObjectName("panel_pedidos")
+
+        layout = QVBoxLayout(panel)
+
+        # Encabezado
+        encabezado = QHBoxLayout()
+
+        titulo = QLabel("GESTION DE PEDIDOS")
+        titulo.setObjectName("titulo_panel")
+
+        self.lbl_archivo_pedidos = QLabel(
+            self.archivo_pedidos.name
+        )
+
+        self.btn_cargar_pedidos = QPushButton(
+            "Cargar CSV"
+        )
+
+        self.btn_cargar_pedidos.clicked.connect(
+            self.seleccionar_archivo_pedidos
+        )
+
+        encabezado.addWidget(titulo)
+        encabezado.addStretch()
+        encabezado.addWidget(self.lbl_archivo_pedidos)
+        encabezado.addWidget(self.btn_cargar_pedidos)
+
+        layout.addLayout(encabezado)
+
+        # Indicadores
+        indicadores = QHBoxLayout()
+
+        self.lbl_total_pedidos = QLabel()
+        self.lbl_pendientes = QLabel()
+        self.lbl_completados = QLabel()
+        self.lbl_fallidos = QLabel()
+
+        self.lbl_pendientes.setStyleSheet(
+            "color: #fbbf24;"
+        )
+
+        self.lbl_completados.setStyleSheet(
+            "color: #4ade80;"
+        )
+
+        self.lbl_fallidos.setStyleSheet(
+            "color: #f87171;"
+        )
+
+        indicadores.addWidget(self.lbl_total_pedidos)
+        indicadores.addWidget(self.lbl_pendientes)
+        indicadores.addWidget(self.lbl_completados)
+        indicadores.addWidget(self.lbl_fallidos)
+
+        layout.addLayout(indicadores)
+
+        # Tabla de pedidos
+        self.tabla_pedidos = QTableWidget()
+
+        self.tabla_pedidos.setColumnCount(6)
+
+        self.tabla_pedidos.setHorizontalHeaderLabels([
+            "Pedido",
+            "Recogida",
+            "Entrega",
+            "Estado",
+            "Costo (m)",
+            "Tiempo (ms)"
+        ])
+
+        self.tabla_pedidos.horizontalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
+
+        self.tabla_pedidos.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+
+        self.tabla_pedidos.setSelectionBehavior(
+            QAbstractItemView.SelectionBehavior.SelectRows
+        )
+
+        self.tabla_pedidos.setSelectionMode(
+            QAbstractItemView.SelectionMode.SingleSelection
+        )
+
+        self.tabla_pedidos.verticalHeader().setVisible(
+            False
+        )
+
+        self.tabla_pedidos.setAlternatingRowColors(
+            True
+        )
+
+        self.tabla_pedidos.setMinimumHeight(180)
+
+        self.tabla_pedidos.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
+        layout.addWidget(
+            self.tabla_pedidos,
+            stretch=1
+        )
+
+        # Barra de progreso
+        self.barra_progreso = QProgressBar()
+
+        self.barra_progreso.setRange(0, 100)
+        self.barra_progreso.setValue(0)
+
+        self.barra_progreso.setFormat(
+            "Progreso: %p%"
+        )
+
+        layout.addWidget(self.barra_progreso)
+
+        return panel
+
+
+
+    def llenar_tabla_pedidos(self):
+
+        self.tabla_pedidos.clearContents()
+
+        total = len(self.pedidos)
+
+        self.tabla_pedidos.setRowCount(total)
+
+        for indice, pedido in enumerate(self.pedidos):
+
+            origen, destino = pedido
+
+            valores = [
+                str(indice + 1),
+                origen,
+                destino,
+                self.estados_pedidos[indice],
+                "-",
+                "-"
+            ]
+
+            for columna, valor in enumerate(valores):
+
+                item = QTableWidgetItem(valor)
+
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
+
+                self.tabla_pedidos.setItem(
+                    indice,
+                    columna,
+                    item
+                )
+
+            self.actualizar_estado_pedido(
+                indice,
+                self.estados_pedidos[indice]
+            )
+
+        self.actualizar_indicadores_pedidos()
+
+
+    def actualizar_estado_pedido(self, indice, estado):
+
+        if not 0 <= indice < len(self.pedidos):
+            raise IndexError("Indice de pedido invalido")
+
+        colores = {
+            "PENDIENTE": "#fbbf24",
+            "PLANIFICANDO": "#c084fc",
+            "RECOGIENDO": "#60a5fa",
+            "ENTREGANDO": "#fb923c",
+            "COMPLETADO": "#4ade80",
+            "SIN_RUTA": "#f87171"
+        }
+
+        if estado not in colores:
+            raise ValueError(
+                f"Estado de pedido desconocido: {estado}"
+            )
+
+        self.estados_pedidos[indice] = estado
+
+        item = QTableWidgetItem(estado)
+
+        item.setTextAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        item.setForeground(
+            QBrush(QColor(colores[estado]))
+        )
+
+        fuente = item.font()
+        fuente.setBold(True)
+        item.setFont(fuente)
+
+        self.tabla_pedidos.setItem(
+            indice,
+            3,
+            item
+        )
+
+
+    def actualizar_indicadores_pedidos(self):
+
+        total = len(self.pedidos)
+
+        pendientes = self.estados_pedidos.count(
+            "PENDIENTE"
+        )
+
+        completados = self.estados_pedidos.count(
+            "COMPLETADO"
+        )
+
+        fallidos = self.estados_pedidos.count(
+            "SIN_RUTA"
+        )
+
+        procesados = completados + fallidos
+
+        self.lbl_total_pedidos.setText(
+            f"Total: {total}"
+        )
+
+        self.lbl_pendientes.setText(
+            f"Pendientes: {pendientes}"
+        )
+
+        self.lbl_completados.setText(
+            f"Completados: {completados}"
+        )
+
+        self.lbl_fallidos.setText(
+            f"Fallidos: {fallidos}"
+        )
+
+        if total > 0:
+
+            progreso = int(
+                procesados / total * 100
+            )
+
+        else:
+
+            progreso = 0
+
+        self.barra_progreso.setValue(
+            progreso
+        )
+
+
+    def seleccionar_archivo_pedidos(self):
+
+        # Evitar modificaciones durante la simulacion
+        if self.simulacion_activa:
+
+            QMessageBox.warning(
+                self,
+                "Simulacion activa",
+                "No se pueden cambiar los pedidos "
+                "durante la simulacion."
+            )
+
+            return
+
+        ruta, filtro = QFileDialog.getOpenFileName(
+            self,
+            "Seleccionar archivo de pedidos",
+            str(self.archivo_pedidos.parent),
+            "Archivos CSV (*.csv)"
+        )
+
+        # El usuario cancelo la seleccion
+        if not ruta:
+            return
+
+        try:
+
+            nuevos_pedidos = cargar_pedidos(ruta)
+
+            if not nuevos_pedidos:
+
+                raise ValueError(
+                    "El archivo no contiene pedidos."
+                )
+
+            # Validar campos vacios
+            for numero, pedido in enumerate(
+                nuevos_pedidos, start=1
+            ):
+
+                origen, destino = pedido
+
+                if not origen or not destino:
+
+                    raise ValueError(
+                        f"Pedido {numero} incompleto."
+                    )
+
+            # Confirmar reemplazo de resultados
+            if self.robot.historial:
+
+                respuesta = QMessageBox.question(
+                    self,
+                    "Cargar nuevos pedidos",
+                    "Se reiniciara el robot y se "
+                    "perderan los resultados en memoria. "
+                    "Desea continuar?",
+                    QMessageBox.StandardButton.Yes
+                    | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No
+                )
+
+                if respuesta != QMessageBox.StandardButton.Yes:
+                    return
+
+            # Reiniciar estado operativo
+            self.robot.reiniciar()
+
+            # Reemplazar lista de pedidos
+            self.pedidos = nuevos_pedidos
+
+            self.archivo_pedidos = Path(ruta)
+
+            self.indice_pedido_actual = 0
+
+            self.estados_pedidos = [
+                "PENDIENTE"
+                for _ in self.pedidos
+            ]
+
+            self.validaciones.clear()
+
+            # Actualizar elementos graficos
+            self.lbl_archivo_pedidos.setText(
+                self.archivo_pedidos.name
+            )
+
+            self.llenar_tabla_pedidos()
+
+            self.actualizar_posicion_robot()
+
+            self.actualizar_informacion()
+
+            self.statusBar().showMessage(
+                f"{len(self.pedidos)} pedidos cargados "
+                "correctamente"
+            )
+
+        except (OSError, ValueError) as error:
+
+            QMessageBox.critical(
+                self,
+                "Error al cargar pedidos",
+                str(error)
+            )
+
+    def registrar_resultado_pedido(self, resultado):
+
+        indice = resultado["pedido"] - 1
+
+        self.actualizar_estado_pedido(
+            indice,
+            resultado["estado"]
+        )
+
+        # Mostrar costo
+        if resultado["estado"] == "COMPLETADO":
+
+            texto_costo = (
+                f"{resultado['costo_total']:.2f}"
+            )
+
+        else:
+
+            texto_costo = "INF"
+
+        item_costo = QTableWidgetItem(
+            texto_costo
+        )
+
+        item_costo.setTextAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.tabla_pedidos.setItem(
+            indice,
+            4,
+            item_costo
+        )
+
+        # Convertir segundos a milisegundos
+        tiempo_ms = resultado["tiempo"] * 1000
+
+        item_tiempo = QTableWidgetItem(
+            f"{tiempo_ms:.4f}"
+        )
+
+        item_tiempo.setTextAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        self.tabla_pedidos.setItem(
+            indice,
+            5,
+            item_tiempo
+        )
+
+        self.actualizar_indicadores_pedidos()
+
+        self.actualizar_informacion()
+
+        self.tabla_pedidos.selectRow(indice)
+
+        self.tabla_pedidos.scrollToItem(
+            self.tabla_pedidos.item(indice, 0)
+        )
+
+
+    def crear_pagina_red(self):
+
+        pagina = QWidget()
+
+        layout = QVBoxLayout(pagina)
+
+        layout.setContentsMargins(
+            20, 20, 20, 20
+        )
+
+        titulo = QLabel(
+            "ADMINISTRACION DE RED"
+        )
+
+        titulo.setObjectName("titulo_panel")
+
+        descripcion = QLabel(
+            "Gestion de actualizaciones, "
+            "disponibilidad de vertices, "
+            "conexiones y pesos del grafo."
+        )
+
+        descripcion.setWordWrap(True)
+
+        layout.addWidget(titulo)
+
+        layout.addWidget(descripcion)
+
+        boton_restablecer = QPushButton(
+            "Restablecer almacen"
+        )
+
+        boton_restablecer.clicked.connect(
+            self.restablecer_red
+        )
+
+        layout.addWidget(boton_restablecer)
+
+        layout.addStretch()
+
+        return pagina
+
+
+    def cambiar_pestana(self, indice):
+
+        pagina = self.pestanas.widget(indice)
+
+        if pagina == self.pagina_almacen:
+
+            self.vista.ajustar_plano()
+
+            self.actualizar_informacion()
+
+        elif pagina == self.pagina_pedidos:
+
+            self.actualizar_indicadores_pedidos()
+
+        nombre = self.pestanas.tabText(indice)
+
+        self.statusBar().showMessage(
+            f"Seccion actual: {nombre}"
+        )
+
+
+
+
+    def crear_pagina_almacen(self):
+
+        pagina = QWidget()
+
+        layout = QHBoxLayout(pagina)
+
+        layout.setContentsMargins(
+            5, 5, 5, 5
+        )
+
+        layout.setSpacing(10)
+
+        # Escena grafica
+        self.escena = QGraphicsScene(self)
+
+        # Vista del plano
+        self.vista = VistaAlmacen(
+            self.escena
+        )
+
+        self.vista.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
+        self.vista.setMinimumSize(
+            400, 300
+        )
+
+        layout.addWidget(
+            self.vista,
+            stretch=1
+        )
+
+        # Panel lateral existente
+        panel = self.crear_panel_lateral()
+
+        # Permitir desplazamiento vertical
+        scroll_panel = QScrollArea()
+
+        scroll_panel.setObjectName(
+            "scroll_panel"
+        )
+
+        scroll_panel.setWidgetResizable(True)
+
+        scroll_panel.setFrameShape(
+            QFrame.Shape.NoFrame
+        )
+
+        scroll_panel.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+
+        scroll_panel.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+
+        scroll_panel.setFixedWidth(300)
+
+        scroll_panel.setWidget(panel)
+
+        layout.addWidget(scroll_panel)
+
+        return pagina
+
+
+    def crear_pagina_estadisticas(self):
+
+        pagina = QWidget()
+
+        layout = QVBoxLayout(pagina)
+
+        layout.setContentsMargins(
+            20, 20, 20, 20
+        )
+
+        titulo = QLabel(
+            "ESTADISTICAS DE SIMULACION"
+        )
+
+        titulo.setObjectName("titulo_panel")
+
+        descripcion = QLabel(
+            "En este apartado se mostraran las "
+            "estadisticas de rendimiento, "
+            "validaciones y resultados del robot."
+        )
+
+        descripcion.setWordWrap(True)
+
+        layout.addWidget(titulo)
+
+        layout.addWidget(descripcion)
+
+        layout.addStretch()
+
+        return pagina
 
 
     # ======================================
@@ -933,12 +1597,12 @@ class VentanaPrincipal(QMainWindow):
                 border-radius: 8px;
                 padding: 10px;
             }
-
             QPushButton {
                 background-color: #2563eb;
                 border: none;
                 border-radius: 6px;
-                padding: 10px;
+                padding: 8px 12px;
+                min-height: 24px;
                 color: white;
                 font-weight: bold;
             }
@@ -947,10 +1611,18 @@ class VentanaPrincipal(QMainWindow):
                 background-color: #1d4ed8;
             }
 
+            QPushButton:disabled {
+                background-color: #334155;
+                color: #64748b;
+            }
+
             QCheckBox {
                 spacing: 8px;
-                padding: 5px;
+                padding: 4px;
+                min-height: 22px;
             }
+
+
 
             QGraphicsView {
                 border: 1px solid #475569;
@@ -991,6 +1663,101 @@ class VentanaPrincipal(QMainWindow):
                 background-color: #334155;
                 color: #64748b;
             }
+            
+            QFrame#panel_pedidos {
+                background-color: #1e293b;
+                border-radius: 8px;
+                padding: 5px;
+            }
+
+            QTableWidget {
+                background-color: #0f172a;
+                alternate-background-color: #182235;
+                color: #e2e8f0;
+                border: 1px solid #334155;
+                border-radius: 5px;
+                gridline-color: #334155;
+                selection-background-color: #1e40af;
+                selection-color: white;
+            }
+
+            QTableWidget::item {
+                padding: 6px;
+            }
+
+            QHeaderView::section {
+                background-color: #334155;
+                color: #e2e8f0;
+                border: none;
+                padding: 8px;
+                font-weight: bold;
+            }
+
+            QProgressBar {
+                background-color: #0f172a;
+                border: 1px solid #334155;
+                border-radius: 5px;
+                color: white;
+                text-align: center;
+                min-height: 20px;
+            }
+
+            QProgressBar::chunk {
+                background-color: #16a34a;
+                border-radius: 4px;
+            }
+
+            QScrollBar:vertical {
+                background-color: #0f172a;
+                width: 12px;
+            }
+
+            QScrollBar::handle:vertical {
+                 background-color: #475569;
+                 border-radius: 5px;
+                 min-height: 25px;
+            }
+
+            QScrollBar::handle:vertical:hover {
+                 background-color: #64748b;
+            }
+            
+            QTabWidget::pane {
+                border: 1px solid #334155;
+                border-radius: 6px;
+                background-color: #111827;
+                top: -1px;
+            }
+
+            QTabBar::tab {
+                background-color: #1e293b;
+                color: #94a3b8;
+                padding: 12px 24px;
+                min-width: 110px;
+                min-height: 22px;
+                margin-right: 4px;
+                border-top-left-radius: 6px;
+                border-top-right-radius: 6px;
+                font-weight: bold;
+            }
+            
+            QTabBar::tab:selected {
+                background-color: #2563eb;
+                color: white;
+            }
+
+            QTabBar::tab:hover:!selected {
+                background-color: #334155;
+                color: #ffffff;
+            }
+            
+            QScrollArea#scroll_panel {
+                background-color: #1e293b;
+                border: none;
+                border-radius: 8px;
+            }
+
+
         """)
 
 
