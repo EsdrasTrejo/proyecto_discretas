@@ -93,14 +93,14 @@ def main():
     base = Path(__file__).resolve().parent
 
     # Crear el almacen
-    almacen = Almacen(8, 9)
+    almacen = Almacen()
 
     almacen.cargar_nodos(
-        base / "datos" / "nodos.csv"
+        base / "datos_v2" / "nodos.csv"
     )
 
     almacen.cargar_conexiones(
-        base / "datos" / "conexiones.csv"
+        base / "datos_v2" / "conexiones.csv"
     )
 
     almacen.construir_grafo()
@@ -110,7 +110,7 @@ def main():
 
     # Cargar los pedidos
     pedidos = cargar_pedidos(
-        base / "datos" / "pedidos.csv"
+        base / "datos_v2" / "pedidos.csv"
     )
 
     print(f"\nTotal de pedidos cargados: {len(pedidos)}")

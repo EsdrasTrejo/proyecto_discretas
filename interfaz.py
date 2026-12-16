@@ -60,6 +60,15 @@ from pedidos import cargar_pedidos
 # ==========================================
 # VISTA GRAFICA DEL ALMACEN
 # ==========================================
+COLORES_NODOS = {
+    "TRANSITO": "#16834b",
+    "ALMACENAMIENTO": "#7c3aed",
+    "RECEPCION": "#2563eb",
+    "DESPACHO": "#d97706",
+    "RESTRINGIDO": "#dc2626"
+}
+
+COLOR_BLOQUEADO = "#dc2626"
 
 class VerticeGrafico(QGraphicsEllipseItem):
 
@@ -164,7 +173,7 @@ class VentanaPrincipal(QMainWindow):
         # Gestion de pedidos
         self.archivo_pedidos = (
             Path(__file__).resolve().parent
-            / "datos"
+            / "datos_v2"
             / "pedidos.csv"
         )
 
@@ -409,6 +418,21 @@ class VentanaPrincipal(QMainWindow):
         self.chk_etiquetas.toggled.connect(
             self.mostrar_etiquetas
         )
+        self.lbl_operacion = QLabel(
+            "Operacion: --"
+        )
+
+        self.lbl_recogida = QLabel(
+            "Recogida: --"
+        )
+
+        self.lbl_entrega = QLabel(
+            "Entrega: --"
+        )
+
+        layout.addWidget(self.lbl_operacion)
+        layout.addWidget(self.lbl_recogida)
+        layout.addWidget(self.lbl_entrega)
 
         layout.addWidget(self.chk_conexiones)
         layout.addWidget(self.chk_etiquetas)
@@ -440,18 +464,47 @@ class VentanaPrincipal(QMainWindow):
             QLabel("LEYENDA")
         )
 
-        verde = QLabel("● Nodo habilitado")
-        verde.setStyleSheet("color: #4ade80;")
+        leyenda = [
+            ("#16834b", "Nodo de transito"),
+            ("#7c3aed", "Nodo de almacenamiento"),
+            ("#2563eb", "Estacion de recepcion"),
+            ("#d97706", "Estacion de despacho"),
+            ("#dc2626", "Nodo bloqueado")
+        ]
 
-        rojo = QLabel("● Nodo bloqueado")
-        rojo.setStyleSheet("color: #f87171;")
+        for color, descripcion in leyenda:
 
-        azul = QLabel("■ Robot AMR")
-        azul.setStyleSheet("color: #60a5fa;")
+            etiqueta = QLabel(
+                f"● {descripcion}"
+            )
 
-        layout.addWidget(verde)
-        layout.addWidget(rojo)
-        layout.addWidget(azul)
+            etiqueta.setStyleSheet(
+                f"color: {color};"
+            )
+
+            layout.addWidget(etiqueta)
+
+        robot_azul = QLabel(
+            "■ Robot sin carga"
+        )
+
+        robot_azul.setStyleSheet(
+            "color: #60a5fa;"
+        )
+
+        layout.addWidget(robot_azul)
+
+        robot_naranja = QLabel(
+            "■ Robot con carga"
+        )
+
+        robot_naranja.setStyleSheet(
+            "color: #fb923c;"
+        )
+
+        layout.addWidget(robot_naranja)
+
+
 
         layout.addStretch()
 
@@ -619,7 +672,7 @@ class VentanaPrincipal(QMainWindow):
         disponible = self.almacen.disponibilidad[nodo]
 
         permanente = (
-            nodo in self.almacen.bloqueados_fijos
+            nodo in self.almacen.nodos_permanentes
         )
 
         ocupado = (
@@ -770,7 +823,7 @@ class VentanaPrincipal(QMainWindow):
     def consultar_vertice(self, nodo):
 
         fila, columna = (
-            self.almacen.obtener_coordenadas(nodo)
+            self.almacen.obtener_posicion(nodo)
         )
 
         x, y = self.almacen.obtener_posicion(nodo)
@@ -780,7 +833,7 @@ class VentanaPrincipal(QMainWindow):
         if disponible:
             estado = "HABILITADO"
 
-        elif nodo in self.almacen.bloqueados_fijos:
+        elif nodo in self.almacen.nodos_permanentes:
             estado = "BLOQUEO PERMANENTE"
 
         else:
@@ -842,7 +895,7 @@ class VentanaPrincipal(QMainWindow):
         try:
 
             # Recuperar configuracion original
-            self.almacen.restablecer_almacen()
+            self.almacen.restablecer_red()
 
             # Actualizar todos los vertices
             for nodo in self.almacen.vertices:
@@ -881,22 +934,22 @@ class VentanaPrincipal(QMainWindow):
         x, y = self.almacen.obtener_posicion(nodo)
 
         fila, columna = (
-            self.almacen.obtener_coordenadas(nodo)
+            self.almacen.obtener_posicion(nodo)
         )
 
         if disponible:
 
-            color = QColor("#16a34a")
+            color = self.obtener_color_nodo(nodo)
             estado = "HABILITADO"
 
-        elif nodo in self.almacen.bloqueados_fijos:
+        elif nodo in self.almacen.nodos_permanentes:
 
-            color = QColor("#dc2626")
+            color = self.obtener_color_nodo(nodo)
             estado = "BLOQUEO PERMANENTE"
 
         else:
 
-            color = QColor("#dc2626")
+            color = self.obtener_color_nodo(nodo)
             estado = "BLOQUEO TEMPORAL"
 
         circulo.setBrush(
@@ -974,7 +1027,7 @@ class VentanaPrincipal(QMainWindow):
         # Tabla de pedidos
         self.tabla_pedidos = QTableWidget()
 
-        self.tabla_pedidos.setColumnCount(6)
+        self.tabla_pedidos.setColumnCount(8)
 
         self.tabla_pedidos.setHorizontalHeaderLabels([
             "Pedido",
@@ -982,7 +1035,9 @@ class VentanaPrincipal(QMainWindow):
             "Entrega",
             "Estado",
             "Costo (m)",
-            "Tiempo (ms)"
+            "Tiempo (ms)",
+            "Operacion",
+            "Motivo"
         ])
 
         self.tabla_pedidos.horizontalHeader().setSectionResizeMode(
@@ -1072,12 +1127,30 @@ class VentanaPrincipal(QMainWindow):
                     item
                 )
 
+            operacion = self.obtener_operacion_pedido(
+                origen,
+                destino
+            )
+
+            self.tabla_pedidos.setItem(
+                indice,
+                6,
+                QTableWidgetItem(operacion)
+            )
+
+            self.tabla_pedidos.setItem(
+                indice,
+                7,
+                QTableWidgetItem("-")
+            )
+
             self.actualizar_estado_pedido(
                 indice,
                 self.estados_pedidos[indice]
             )
 
         self.actualizar_indicadores_pedidos()
+
 
 
     def actualizar_estado_pedido(self, indice, estado):
@@ -1092,7 +1165,8 @@ class VentanaPrincipal(QMainWindow):
             "ENTREGANDO": "#fb923c",
             "COMPLETADO": "#4ade80",
             "SIN_RUTA": "#f87171",
-            "ESPERANDO_RUTA": "#cbd5e1"
+            "ESPERANDO_RUTA": "#cbd5e1",
+            "PEDIDO_INVALIDO": "#f87171"
         }
 
         if estado not in colores:
@@ -1350,6 +1424,66 @@ class VentanaPrincipal(QMainWindow):
         self.tabla_pedidos.scrollToItem(
             self.tabla_pedidos.item(indice, 0)
         )
+
+        fila = resultado["pedido"] - 1
+
+        operacion = (
+            resultado.get("operacion")
+            or "NO AUTORIZADA"
+        )
+
+        motivo = (
+            resultado.get("motivo")
+            or "-"
+        )
+
+        item_operacion = QTableWidgetItem(
+            operacion
+        )
+
+        item_motivo = QTableWidgetItem(
+            motivo
+        )
+
+        item_motivo.setToolTip(motivo)
+
+        self.tabla_pedidos.setItem(
+            fila, 6, item_operacion
+        )
+
+        self.tabla_pedidos.setItem(
+            fila, 7, item_motivo
+        )
+
+
+
+    def obtener_operacion_pedido(
+            self, origen, destino):
+
+        tipo_origen = self.almacen.tipos.get(
+            origen
+        )
+
+        tipo_destino = self.almacen.tipos.get(
+            destino
+        )
+
+        if (
+            tipo_origen == "RECEPCION"
+            and tipo_destino == "ALMACENAMIENTO"
+        ):
+
+            return "ALMACENAR"
+
+        if (
+            tipo_origen == "ALMACENAMIENTO"
+            and tipo_destino == "DESPACHO"
+        ):
+
+            return "DESPACHAR"
+
+        return "NO AUTORIZADA"
+
 
 
 
@@ -2335,6 +2469,24 @@ class VentanaPrincipal(QMainWindow):
         return instrucciones
 
 
+    def obtener_color_nodo(self, nodo):
+
+        # La disponibilidad tiene prioridad
+        if not self.almacen.disponibilidad[nodo]:
+
+            return QColor(COLOR_BLOQUEADO)
+
+        tipo = self.almacen.obtener_tipo(nodo)
+
+        return QColor(
+            COLORES_NODOS.get(
+                tipo,
+                "#64748b"
+            )
+        )
+
+
+
     def cargar_actualizaciones_red(self):
 
         if self.controlador.activo:
@@ -2353,7 +2505,7 @@ class VentanaPrincipal(QMainWindow):
         ruta, _ = QFileDialog.getOpenFileName(
             self,
             "Seleccionar actualizaciones",
-            str(base / "datos"),
+            str(base / "datos_v2"),
             "Archivos CSV (*.csv)"
         )
 
@@ -2529,6 +2681,59 @@ class VentanaPrincipal(QMainWindow):
 
     def validar_resultado_dinamico(self, resultado):
 
+        logistica = self.validador.validar_logistica(
+            resultado
+        )
+
+        if resultado["estado"] == "PEDIDO_INVALIDO":
+
+            movimiento_correcto = (
+                self.robot.posicion_actual
+                == resultado["inicio"]
+
+                and not resultado.get(
+                    "aristas_recorridas", []
+                )
+
+                and not resultado.get(
+                    "validaciones_plan", []
+                )
+
+                and not resultado.get(
+                    "ruta_recogida", []
+                )
+
+                and not resultado.get(
+                    "ruta_entrega", []
+                )
+            )
+
+            return {
+                "pedido": resultado["pedido"],
+
+                "tramo1": {
+                    "correcto": None
+                },
+
+                "tramo2": {
+                    "correcto": None
+                },
+
+                "correcto": (
+                    logistica["correcto"]
+                    and movimiento_correcto
+                ),
+
+                "validacion_logistica": logistica,
+
+                "evaluado_networkx": False,
+
+                "planes_evaluados": 0,
+
+                "replanificaciones": 0
+            }
+
+
         planes = resultado["validaciones_plan"]
 
         planes1 = [
@@ -2666,13 +2871,18 @@ class VentanaPrincipal(QMainWindow):
                 correcto1
                 and correcto2
                 and recorrido_correcto
+                and logistica["correcto"]
+
             ),
 
             "planes_evaluados": len(planes),
 
             "replanificaciones": (
                 resultado["replanificaciones"]
-            )
+            ),
+            "validacion_logistica": logistica,
+
+            "evaluado_networkx": True,
         }
 
 
@@ -2746,7 +2956,22 @@ class VentanaPrincipal(QMainWindow):
 
         self.limpiar_rutas()
 
-        if resultado["estado"] == "SIN_RUTA":
+
+        if resultado["estado"] in (
+            "SIN_RUTA",
+            "PEDIDO_INVALIDO"
+        ):
+
+            mensaje = resultado.get(
+                "motivo"
+            ) or "El pedido no puede ejecutarse"
+
+            self.statusBar().showMessage(
+                mensaje
+            )
+
+            return
+
 
             self.statusBar().showMessage(
                 "El pedido no tiene una ruta completa"
@@ -3542,6 +3767,39 @@ class VentanaPrincipal(QMainWindow):
             f"{self.controlador.total_replanificaciones}"
         )
 
+        resultado = (
+            self.controlador.resultado_actual
+        )
+
+        if resultado is not None:
+
+            operacion = (
+                resultado.get("operacion")
+                or "--"
+            )
+
+            origen = resultado["origen"]
+            destino = resultado["destino"]
+
+        else:
+
+            operacion = "--"
+            origen = "--"
+            destino = "--"
+
+        self.lbl_operacion.setText(
+            f"Operacion: {operacion}"
+        )
+
+        self.lbl_recogida.setText(
+            f"Recogida: {origen}"
+        )
+
+        self.lbl_entrega.setText(
+            f"Entrega: {destino}"
+        )
+
+
         if hasattr(self, "tabla_red"):
 
             self.actualizar_panel_red()
@@ -3852,23 +4110,23 @@ def iniciar_interfaz():
     try:
 
         # Cargar almacen
-        almacen = Almacen(8, 9)
+        almacen = Almacen()
 
         almacen.cargar_nodos(
-            base / "datos" / "nodos.csv"
+            base / "datos_v2" / "nodos.csv"
         )
 
         almacen.cargar_conexiones(
-            base / "datos" / "conexiones.csv"
+            base / "datos_v2" / "conexiones.csv"
         )
 
         almacen.construir_grafo()
 
-        almacen.guardar_estado_original()
+
 
         # Cargar N pedidos
         pedidos = cargar_pedidos(
-            base / "datos" / "pedidos.csv"
+            base / "datos_v2" / "pedidos.csv"
         )
 
         # Crear robot

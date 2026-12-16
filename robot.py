@@ -27,6 +27,7 @@ class Robot:
 
         self.pedidos_completados = 0
         self.pedidos_fallidos = 0
+        self.pedidos_invalidos = 0
 
         self.historial = []
 
@@ -133,22 +134,82 @@ class Robot:
         self.historial.clear()
 
 
+
     def planificar_pedido(self, numero, origen, destino):
 
         posicion_anterior = self.posicion_actual
 
         self.estado = "PLANIFICANDO"
 
+        # Estructura inicial del resultado
+        resultado = {
+            "pedido": numero,
+            "inicio": posicion_anterior,
+            "origen": origen,
+            "destino": destino,
+
+            "ruta_recogida": [],
+            "ruta_entrega": [],
+            "ruta_completa": [],
+
+            "costo_recogida": math.inf,
+            "costo_entrega": math.inf,
+            "costo_total": math.inf,
+
+            "tiempo": 0.0,
+            "estado": "PLANIFICANDO",
+            "version_red": self.almacen.version_red,
+
+            "tipo_origen": self.almacen.tipos.get(origen),
+            "tipo_destino": self.almacen.tipos.get(destino),
+
+            "operacion": None,
+            "motivo": "",
+            "logisticamente_valido": False
+        }
+
+        # ======================================
+        # VALIDACION LOGISTICA
+        # ======================================
+
+        try:
+
+            self.almacen.validar_pedido(
+                origen,
+                destino
+            )
+
+        except ValueError as error:
+
+            resultado["estado"] = "PEDIDO_INVALIDO"
+
+            resultado["motivo"] = str(error)
+
+            return resultado
+
+        resultado["logisticamente_valido"] = True
+
+        # Identificar la operacion
+        if resultado["tipo_origen"] == "RECEPCION":
+
+            resultado["operacion"] = "ALMACENAR"
+
+        else:
+
+            resultado["operacion"] = "DESPACHAR"
+
+        # ======================================
+        # PLANIFICACION MATEMATICA
+        # ======================================
+
         inicio = perf_counter()
 
-        # Primer tramo: posicion actual a recogida
         costo1, ruta1 = dijkstra(
             self.almacen.grafo,
             posicion_anterior,
             origen
         )
 
-        # Segundo tramo: recogida a entrega
         costo2, ruta2 = dijkstra(
             self.almacen.grafo,
             origen,
@@ -157,13 +218,11 @@ class Robot:
 
         tiempo = perf_counter() - inicio
 
-        existe_ruta = bool(ruta1) and bool(ruta2)
+        existe_ruta = (
+            bool(ruta1) and bool(ruta2)
+        )
 
-        resultado = {
-            "pedido": numero,
-            "inicio": posicion_anterior,
-            "origen": origen,
-            "destino": destino,
+        resultado.update({
             "ruta_recogida": ruta1,
             "ruta_entrega": ruta2,
 
@@ -185,22 +244,35 @@ class Robot:
             "estado": (
                 "PLANIFICADO"
                 if existe_ruta else "SIN_RUTA"
-            ),
+            )
+        })
 
-            "version_red": self.almacen.version_red
-        }
+        if not existe_ruta:
+
+            resultado["motivo"] = (
+                "No existe una ruta completa "
+                "para ejecutar el pedido"
+            )
 
         return resultado
 
 
+
+
     def finalizar_pedido(self, resultado):
 
-        if resultado["estado"] == "PLANIFICADO":
+        estado = resultado["estado"]
 
-            if self.posicion_actual != resultado["destino"]:
+        if estado == "PLANIFICADO":
+
+            if (
+                self.posicion_actual
+                != resultado["destino"]
+            ):
 
                 raise RuntimeError(
-                    "El robot aun no ha llegado al destino"
+                    "El robot aun no ha llegado "
+                    "al destino"
                 )
 
             resultado["estado"] = "COMPLETADO"
@@ -211,9 +283,15 @@ class Robot:
 
             self.pedidos_completados += 1
 
-        elif resultado["estado"] == "SIN_RUTA":
+        elif estado == "SIN_RUTA":
 
             self.pedidos_fallidos += 1
+
+        elif estado == "PEDIDO_INVALIDO":
+
+            self.pedidos_fallidos += 1
+
+            self.pedidos_invalidos += 1
 
         else:
 
@@ -229,5 +307,6 @@ class Robot:
         self.estado = "DISPONIBLE"
 
         return resultado
+
 
 

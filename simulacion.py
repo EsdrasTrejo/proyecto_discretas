@@ -262,6 +262,7 @@ class ControladorSimulacion(QObject):
     # ======================================
 
 
+
     def preparar_pedido(self):
 
         if self.indice >= len(self.pedidos):
@@ -271,7 +272,7 @@ class ControladorSimulacion(QObject):
 
         origen, destino = self.pedidos[self.indice]
 
-        # Reiniciar datos del pedido actual
+        # Reiniciar informacion del pedido
         self.recorrido_recogida = [
             self.robot.posicion_actual
         ]
@@ -287,18 +288,13 @@ class ControladorSimulacion(QObject):
         self.historial_replanificaciones = []
 
         self.esperando_ruta = False
-
         self.tramo = 1
 
         self.version_planificada = (
             self.almacen.version_red
         )
 
-        self.estado_pedido.emit(
-            self.indice,
-            "PLANIFICANDO"
-        )
-
+        # Planificacion mediante la clase Robot
         resultado = self.robot.planificar_pedido(
             self.indice + 1,
             origen,
@@ -307,7 +303,31 @@ class ControladorSimulacion(QObject):
 
         self.resultado_actual = resultado
 
-        # Validar las dos planificaciones originales
+        self.estado_pedido.emit(
+            self.indice,
+            "PLANIFICANDO"
+        )
+
+        resultado["costo_planificado"] = (
+            resultado["costo_total"]
+        )
+
+        # ======================================
+        # PEDIDO LOGISTICAMENTE INVALIDO
+        # ======================================
+
+        if resultado["estado"] == "PEDIDO_INVALIDO":
+
+            self.ruta_calculada.emit(resultado)
+
+            self.finalizar_pedido_actual()
+
+            return
+
+        # ======================================
+        # VALIDACION MATEMATICA
+        # ======================================
+
         self.validar_plan(
             resultado["inicio"],
             origen,
@@ -324,21 +344,18 @@ class ControladorSimulacion(QObject):
             2
         )
 
-        # Guardar el costo originalmente previsto
-        resultado["costo_planificado"] = (
-            resultado["costo_total"]
-        )
-
         self.ruta_calculada.emit(resultado)
 
-        # Conservar el comportamiento anterior:
-        # un pedido inicialmente imposible se rechaza
+        # Pedido valido pero sin ruta disponible
         if resultado["estado"] == "SIN_RUTA":
 
             self.finalizar_pedido_actual()
+
             return
 
+        # Iniciar movimiento hacia recogida
         self.preparar_tramo(1)
+
 
 
     def recalcular_ruta(self):

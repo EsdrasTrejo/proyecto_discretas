@@ -1,533 +1,188 @@
-
 import csv
 import math
+import re
 from copy import deepcopy
 
 
 class Almacen:
+    TIPOS = {'TRANSITO', 'ALMACENAMIENTO', 'RECEPCION', 'DESPACHO', 'RESTRINGIDO'}
+    OPERACIONES = {('RECEPCION', 'ALMACENAMIENTO'), ('ALMACENAMIENTO', 'DESPACHO')}
 
-    def __init__(self, filas=8, columnas=9):
-        self.filas = filas
-        self.columnas = columnas
-
+    def __init__(self):
         self.vertices = set()
         self.disponibilidad = {}
+        self.posiciones = {}
+        self.tipos = {}
         self.conexiones = {}
         self.grafo = {}
-        self.posiciones = {}
-        # Configuracion original del almacen
-        self.disponibilidad_original = {}
-        self.conexiones_originales = {}
-
-        # Obstaculos permanentes
-        self.bloqueados_fijos = set()
-
-        # Historial de modificaciones
-        self.historial_actualizaciones = []
-
-        # Version de la red
         self.version_red = 0
+        self.historial_actualizaciones = []
+        self.nodos_permanentes = set()
+        self._estado_inicial = None
 
-        self.generar_vertices()
+    @staticmethod
+    def _leer(archivo, campos):
+        with open(archivo, encoding='utf-8-sig', newline='') as f:
+            lector = csv.DictReader(f, delimiter=';')
+            if not lector.fieldnames or not set(campos).issubset(lector.fieldnames):
+                raise ValueError(f'Encabezados incorrectos: {archivo}')
+            for fila in lector:
+                if None in fila or any(fila.get(c) is None for c in campos):
+                    raise ValueError(f'Fila incorrecta: {lector.line_num}')
+                yield {c: fila[c].strip() for c in campos}
 
-    def generar_vertices(self):
-        total = self.filas * self.columnas
+    @staticmethod
+    def _bit(valor):
+        if valor not in ('0', '1'):
+            raise ValueError('Disponibilidad debe ser 0 o 1')
+        return valor == '1'
 
-        for i in range(1, total + 1):
-            nodo = f"#v{i}"
-
-            self.vertices.add(nodo)
-            self.disponibilidad[nodo] = False
-
-    def obtener_coordenadas(self, nodo):
-        if nodo not in self.vertices:
-            raise ValueError("El nodo no existe")
-
-        numero = int(nodo[2:])
-
-        fila = (numero - 1) // self.columnas + 1
-        columna = (numero - 1) % self.columnas + 1
-
-        return fila, columna
-
+    @staticmethod
+    def _peso(valor):
+        peso = float(valor)
+        if not math.isfinite(peso) or peso <= 0:
+            raise ValueError('Peso positivo y finito requerido')
+        return peso
 
     def cargar_nodos(self, archivo):
-        with open(archivo, "r", encoding="utf-8-sig") as file:
-
-            lector = csv.DictReader(
-                (linea for linea in file if linea.strip()),
-                delimiter=";"
-            )
-
-            encabezados = [
-                "nodo", "disponible", "x", "y"
-            ]
-
-            if lector.fieldnames != encabezados:
-                raise ValueError(
-                    f"Encabezados incorrectos: {lector.fieldnames}"
-                )
-
-            for registro in lector:
-                nodo = registro["nodo"].strip()
-                estado = int(registro["disponible"])
-
-                x = int(registro["x"])
-                y = int(registro["y"])
-
-                if nodo not in self.vertices:
-                    raise ValueError(f"Nodo inexistente: {nodo}")
-
-                if estado not in (0, 1):
-                    raise ValueError(f"Estado invalido: {nodo}")
-
-                if not (0 <= x < 1152 and 0 <= y < 864):
-                    raise ValueError(
-                        f"Coordenadas fuera del plano: {nodo}"
-                    )
-
-                self.disponibilidad[nodo] = estado == 1
-
-                self.posiciones[nodo] = (x, y)
-
-
-    def cargar_conexiones(self, archivo):
-        with open(archivo, "r", encoding="utf-8-sig") as file:
-
-            lector = csv.DictReader(file, delimiter=";")
-
-            for registro in lector:
-                origen = registro["origen"].strip()
-                destino = registro["destino"].strip()
-                peso = float(registro["peso"])
-                estado = int(registro["disponible"])
-
-                if origen not in self.vertices:
-                    raise ValueError(f"Nodo inexistente: {origen}")
-
-                if destino not in self.vertices:
-                    raise ValueError(f"Nodo inexistente: {destino}")
-
-                if origen == destino:
-                    raise ValueError("No se permiten lazos")
-
-                if not math.isfinite(peso) or peso <= 0:
-                    raise ValueError("El peso debe ser positivo y finito")
-
-                if estado not in (0, 1):
-                    raise ValueError("Disponibilidad invalida")
-
-                f1, c1 = self.obtener_coordenadas(origen)
-                f2, c2 = self.obtener_coordenadas(destino)
-
-                if abs(f1 - f2) + abs(c1 - c2) != 1:
-                    raise ValueError("Los nodos no son adyacentes")
-
-                arista = tuple(sorted((origen, destino)))
-
-                self.conexiones[arista] = {
-                    "peso": peso,
-                    "disponible": estado == 1
-                }
-
-    def construir_grafo(self):
-        self.grafo = {
-            nodo: {}
-            for nodo in self.vertices
-            if self.disponibilidad[nodo]
-        }
-
-        for arista, datos in self.conexiones.items():
-            origen, destino = arista
-
-            if not datos["disponible"]:
-                continue
-
-            if not self.disponibilidad[origen]:
-                continue
-
-            if not self.disponibilidad[destino]:
-                continue
-
-            peso = datos["peso"]
-
-            self.grafo[origen][destino] = peso
-            self.grafo[destino][origen] = peso
-
-    def mostrar_informacion(self):
-        habilitados = sum(self.disponibilidad.values())
-
-        bloqueados = len(self.vertices) - habilitados
-
-        total_aristas = sum(
-            len(vecinos)
-            for vecinos in self.grafo.values()
-        ) // 2
-
-        print("\nINFORMACION DEL ALMACEN")
-        print("-" * 35)
-
-        print(f"Filas: {self.filas}")
-        print(f"Columnas: {self.columnas}")
-        print(f"Vertices: {len(self.vertices)}")
-        print(f"Habilitados: {habilitados}")
-        print(f"Bloqueados: {bloqueados}")
-        print(f"Conexiones registradas: {len(self.conexiones)}")
-        print(f"Aristas transitables: {total_aristas}")
-
-
-    def obtener_posicion(self, nodo):
-
-        if nodo not in self.posiciones:
-            raise ValueError(
-                f"El nodo {nodo} no tiene posicion asignada"
-            )
-
-        return self.posiciones[nodo]
-
-    def guardar_estado_original(self):
-
-        self.disponibilidad_original = (
-            self.disponibilidad.copy()
-        )
-
-        self.conexiones_originales = deepcopy(
-            self.conexiones
-        )
-
-        self.bloqueados_fijos = {
-            nodo
-            for nodo in self.vertices
-            if not self.disponibilidad[nodo]
-        }
-
-        self.historial_actualizaciones.clear()
-
-        self.version_red = 0
-
-
-
-    def validar_nodo(self, nodo):
-
-        if nodo not in self.vertices:
-
-            raise ValueError(
-                f"El nodo {nodo} no existe"
-            )
-
-
-    def obtener_arista(self, origen, destino):
-
-        self.validar_nodo(origen)
-        self.validar_nodo(destino)
-
-        arista = tuple(
-            sorted((origen, destino))
-        )
-
-        if arista not in self.conexiones:
-
-            raise ValueError(
-                f"No existe la conexion "
-                f"{origen} -> {destino}"
-            )
-
-        return arista
-
-    def registrar_actualizacion(
-            self, operacion, nodo1,
-            nodo2=None, peso=None):
-
-        self.version_red += 1
-
-        registro = {
-            "version": self.version_red,
-            "operacion": operacion,
-            "nodo1": nodo1,
-            "nodo2": nodo2,
-            "peso": peso
-        }
-
-        self.historial_actualizaciones.append(
-            registro
-        )
-
+        if self.vertices:
+            raise ValueError('Usa una instancia nueva para cargar otra topologia')
+        tipos, posiciones, disponibilidad = {}, {}, {}
+        for r in self._leer(archivo, ('nodo', 'disponible', 'x', 'y', 'tipo')):
+            n, tipo = r['nodo'], r['tipo']
+            if not re.fullmatch(r'#v[1-9][0-9]*', n) or n in tipos:
+                raise ValueError(f'Nodo invalido o duplicado: {n}')
+            if tipo not in self.TIPOS:
+                raise ValueError(f'Tipo desconocido: {tipo}')
+            a = self._bit(r['disponible'])
+            if tipo == 'RESTRINGIDO' and a:
+                raise ValueError(f'Nodo restringido habilitado: {n}')
+            x, y = float(r['x']), float(r['y'])
+            if not all(math.isfinite(v) for v in (x, y)):
+                raise ValueError(f'Coordenadas invalidas: {n}')
+            tipos[n], posiciones[n], disponibilidad[n] = tipo, (x, y), a
+        if not tipos:
+            raise ValueError('No existen nodos')
+        self.vertices = set(tipos)
+        self.tipos, self.posiciones, self.disponibilidad = tipos, posiciones, disponibilidad
+        self.nodos_permanentes = {n for n in tipos if tipos[n] == 'RESTRINGIDO'}
         self.construir_grafo()
 
+    def cargar_conexiones(self, archivo):
+        if not self.vertices or self._estado_inicial is not None:
+            raise ValueError('Carga nodos primero; usa otra instancia para recargar')
+        conexiones = {}
+        for r in self._leer(archivo, ('origen', 'destino', 'peso', 'disponible')):
+            u, v = r['origen'], r['destino']
+            self._comprobar_nodo(u)
+            self._comprobar_nodo(v)
+            e = tuple(sorted((u, v)))
+            if u == v or e in conexiones:
+                raise ValueError(f'Lazo o conexion duplicada: {e}')
+            if u in self.nodos_permanentes or v in self.nodos_permanentes:
+                raise ValueError(f'Conexion con nodo restringido: {e}')
+            conexiones[e] = {'peso': self._peso(r['peso']), 'disponible': self._bit(r['disponible'])}
+        self.conexiones = conexiones
+        self.construir_grafo()
+        self._estado_inicial = deepcopy((self.disponibilidad, self.conexiones))
+
+    def _comprobar_nodo(self, nodo):
+        if nodo not in self.vertices:
+            raise ValueError(f'Nodo inexistente: {nodo}')
+
+    def obtener_posicion(self, nodo):
+        self._comprobar_nodo(nodo)
+        return self.posiciones[nodo]
+
+    def obtener_tipo(self, nodo):
+        self._comprobar_nodo(nodo)
+        return self.tipos[nodo]
+
+    def puede_recoger(self, nodo):
+        return self.tipos.get(nodo) in ('RECEPCION', 'ALMACENAMIENTO')
+
+    def puede_entregar(self, nodo):
+        return self.tipos.get(nodo) in ('ALMACENAMIENTO', 'DESPACHO')
+
+    def validar_pedido(self, origen, destino):
+        self._comprobar_nodo(origen)
+        self._comprobar_nodo(destino)
+        if (self.tipos[origen], self.tipos[destino]) not in self.OPERACIONES:
+            raise ValueError(f'Pedido no autorizado: {origen} -> {destino}')
+        return True
+
+    def construir_grafo(self):
+        self.grafo = {n: {} for n in self.vertices if self.disponibilidad[n]}
+        for (u, v), datos in self.conexiones.items():
+            if datos['disponible'] and u in self.grafo and v in self.grafo:
+                self.grafo[u][v] = datos['peso']
+                self.grafo[v][u] = datos['peso']
+
+    def _registrar(self, operacion, nodo1=None, nodo2=None, peso=None):
+        self.construir_grafo()
+        self.version_red += 1
+        self.historial_actualizaciones.append(dict(version=self.version_red, operacion=operacion, nodo1=nodo1, nodo2=nodo2, peso=peso))
+        return True
+
     def bloquear_nodo(self, nodo):
-
-        self.validar_nodo(nodo)
-
+        self._comprobar_nodo(nodo)
         if not self.disponibilidad[nodo]:
             return False
-
         self.disponibilidad[nodo] = False
-
-        self.registrar_actualizacion(
-            "BLOQUEAR_NODO",
-            nodo
-        )
-
-        return True
+        return self._registrar('BLOQUEAR_NODO', nodo)
 
     def habilitar_nodo(self, nodo):
-
-        self.validar_nodo(nodo)
-
-        if nodo in self.bloqueados_fijos:
-
-            raise ValueError(
-                f"El nodo {nodo} es un "
-                f"obstaculo permanente"
-            )
-
+        self._comprobar_nodo(nodo)
+        if nodo in self.nodos_permanentes:
+            raise ValueError('Obstaculo permanente')
         if self.disponibilidad[nodo]:
             return False
-
         self.disponibilidad[nodo] = True
+        return self._registrar('HABILITAR_NODO', nodo)
 
-        self.registrar_actualizacion(
-            "HABILITAR_NODO",
-            nodo
-        )
-
-        return True
+    def _arista(self, origen, destino):
+        e = tuple(sorted((origen, destino)))
+        if e not in self.conexiones:
+            raise ValueError(f'Conexion inexistente: {e}')
+        return e
 
     def bloquear_conexion(self, origen, destino):
-
-        arista = self.obtener_arista(
-            origen, destino
-        )
-
-        if not self.conexiones[arista]["disponible"]:
+        e = self._arista(origen, destino)
+        if not self.conexiones[e]['disponible']:
             return False
-
-        self.conexiones[arista]["disponible"] = False
-
-        self.registrar_actualizacion(
-            "BLOQUEAR_CONEXION",
-            origen,
-            destino
-        )
-
-        return True
+        self.conexiones[e]['disponible'] = False
+        return self._registrar('BLOQUEAR_CONEXION', *e)
 
     def habilitar_conexion(self, origen, destino):
-
-        arista = self.obtener_arista(
-            origen, destino
-        )
-
-        if not self.conexiones_originales[arista]["disponible"]:
-
-            raise ValueError(
-                "La conexion no estaba habilitada "
-                "en la configuracion original"
-            )
-
-        if self.conexiones[arista]["disponible"]:
+        e = self._arista(origen, destino)
+        if self.conexiones[e]['disponible']:
             return False
-
-        self.conexiones[arista]["disponible"] = True
-
-        self.registrar_actualizacion(
-            "HABILITAR_CONEXION",
-            origen,
-            destino
-        )
-
-        return True
+        self.conexiones[e]['disponible'] = True
+        return self._registrar('HABILITAR_CONEXION', *e)
 
     def cambiar_peso(self, origen, destino, peso):
-
-        arista = self.obtener_arista(
-            origen, destino
-        )
-
-        peso = float(peso)
-
-        if not math.isfinite(peso) or peso <= 0:
-
-            raise ValueError(
-                "El peso debe ser positivo y finito"
-            )
-
-        if self.conexiones[arista]["peso"] == peso:
+        e = self._arista(origen, destino)
+        peso = self._peso(peso)
+        if self.conexiones[e]['peso'] == peso:
             return False
+        self.conexiones[e]['peso'] = peso
+        return self._registrar('CAMBIAR_PESO', *e, peso=peso)
 
-        self.conexiones[arista]["peso"] = peso
+    def restablecer(self):
+        if self._estado_inicial is None:
+            raise ValueError('No existe configuracion inicial')
+        if (self.disponibilidad, self.conexiones) == self._estado_inicial:
+            return False
+        self.disponibilidad, self.conexiones = deepcopy(self._estado_inicial)
+        return self._registrar('RESTABLECER_ALMACEN')
 
-        self.registrar_actualizacion(
-            "CAMBIAR_PESO",
-            origen,
-            destino,
-            peso
-        )
+    def restablecer_red(self):
+        return self.restablecer()
 
-        return True
-
-    def restablecer_almacen(self):
-
-        if not self.disponibilidad_original:
-
-            raise ValueError(
-                "No se ha guardado el estado original"
-            )
-
-        self.disponibilidad = (
-            self.disponibilidad_original.copy()
-        )
-
-        self.conexiones = deepcopy(
-            self.conexiones_originales
-        )
-
-        self.registrar_actualizacion(
-            "RESTABLECER_ALMACEN",
-            None
-        )
-
-    def aplicar_actualizacion(
-            self, operacion, nodo1="",
-            nodo2="", peso=""):
-
-        operacion = operacion.strip().upper()
-
-        if operacion == "BLOQUEAR_NODO":
-
-            return self.bloquear_nodo(nodo1)
-
-        elif operacion == "HABILITAR_NODO":
-
-            return self.habilitar_nodo(nodo1)
-
-        elif operacion == "BLOQUEAR_CONEXION":
-
-            return self.bloquear_conexion(
-                nodo1, nodo2
-            )
-
-        elif operacion == "HABILITAR_CONEXION":
-
-            return self.habilitar_conexion(
-                nodo1, nodo2
-            )
-
-        elif operacion == "CAMBIAR_PESO":
-
-            return self.cambiar_peso(
-                nodo1, nodo2, peso
-            )
-
-        elif operacion == "RESTABLECER_ALMACEN":
-
-            self.restablecer_almacen()
-
-            return True
-
-        else:
-
-            raise ValueError(
-                f"Operacion desconocida: {operacion}"
-            )
-
-
-    def cargar_actualizaciones(self, archivo):
-
-        resultados = []
-
-        with open(
-                archivo, "r",
-                encoding="utf-8-sig"
-        ) as file:
-
-            lector = csv.DictReader(
-                (linea for linea in file if linea.strip()),
-                delimiter=";"
-            )
-
-            encabezados = [
-                "operacion",
-                "nodo1",
-                "nodo2",
-                "peso"
-            ]
-
-            if lector.fieldnames != encabezados:
-
-                raise ValueError(
-                    "Encabezados incorrectos en "
-                    "actualizaciones.csv"
-                )
-
-            for numero, registro in enumerate(
-                    lector, start=1):
-
-                operacion = registro["operacion"]
-
-                try:
-
-                    if any(
-                        registro[campo] is None
-                        for campo in encabezados
-                    ) or None in registro:
-
-                        raise ValueError(
-                            "Cantidad de columnas incorrecta"
-                        )
-
-                    nodo1 = registro["nodo1"].strip()
-                    nodo2 = registro["nodo2"].strip()
-                    peso = registro["peso"].strip()
-
-                    cambio = self.aplicar_actualizacion(
-                        operacion,
-                        nodo1,
-                        nodo2,
-                        peso
-                    )
-
-                    estado = (
-                        "APLICADA"
-                        if cambio
-                        else "SIN_CAMBIOS"
-                    )
-
-                    mensaje = ""
-
-                except ValueError as error:
-
-                    estado = "RECHAZADA"
-
-                    mensaje = str(error)
-
-                resultados.append({
-                    "instruccion": numero,
-                    "operacion": operacion,
-                    "estado": estado,
-                    "mensaje": mensaje,
-                    "version": self.version_red
-                })
-
-        return resultados
-
-    def mostrar_actualizaciones(self):
-
-        print("\nHISTORIAL DE ACTUALIZACIONES")
-        print("=" * 45)
-
-        for registro in self.historial_actualizaciones:
-
-            print(
-                f"Version: {registro['version']} | "
-                f"Operacion: {registro['operacion']} | "
-                f"Nodo 1: {registro['nodo1']} | "
-                f"Nodo 2: {registro['nodo2']} | "
-                f"Peso: {registro['peso']}"
-            )
-
-        print(
-            f"\nVersion actual de la red: "
-            f"{self.version_red}"
-        )
-
+    def mostrar_informacion(self):
+        print(f'Vertices: {len(self.vertices)}')
+        print(f'Habilitados: {len(self.grafo)}')
+        print(f'Bloqueados: {len(self.vertices) - len(self.grafo)}')
+        print(f'Conexiones registradas: {len(self.conexiones)}')
+        print(f'Aristas transitables: {sum(map(len, self.grafo.values())) // 2}')
+        print(f'Version de red: {self.version_red}')

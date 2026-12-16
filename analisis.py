@@ -17,7 +17,10 @@ class AnalizadorEstadistico:
 
         fallidos = [
             r for r in historial
-            if r["estado"] == "SIN_RUTA"
+            if r["estado"] in (
+                "SIN_RUTA",
+                "PEDIDO_INVALIDO"
+            )
         ]
 
         cantidad_completados = len(completados)

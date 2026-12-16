@@ -148,6 +148,34 @@ class Validador:
 
     def validar_pedido(self, resultado):
 
+
+        logistica = self.validar_logistica(
+            resultado
+        )
+
+        if resultado["estado"] == "PEDIDO_INVALIDO":
+
+            return {
+                "pedido": resultado["pedido"],
+
+                "tramo1": {
+                    "correcto": None
+                },
+
+                "tramo2": {
+                    "correcto": None
+                },
+
+                "correcto": logistica["correcto"],
+
+                "validacion_logistica": logistica,
+
+                "evaluado_networkx": False,
+
+                "planes_evaluados": 0
+            }
+
+
         # Validar tramo de recogida
         tramo1 = self.validar_tramo(
             resultado["inicio"],
@@ -210,13 +238,16 @@ class Validador:
             and estado_correcto
             and costo_correcto
             and ruta_completa_correcta
+            and logistica["correcto"]
         )
 
         return {
             "pedido": resultado["pedido"],
             "tramo1": tramo1,
             "tramo2": tramo2,
-            "correcto": correcto
+            "correcto": correcto,
+            "validacion_logistica": logistica,
+            "evaluado_networkx": True,
         }
 
     def validar_pedidos(self, resultados):
@@ -274,3 +305,61 @@ class Validador:
             "incorrectos": total - correctos,
             "errores": errores
         }
+
+
+
+    def validar_logistica(self, resultado):
+
+        origen = resultado["origen"]
+        destino = resultado["destino"]
+
+        tipo_origen = self.almacen.tipos.get(
+            origen
+        )
+
+        tipo_destino = self.almacen.tipos.get(
+            destino
+        )
+
+        # Reglas de referencia independientes
+        permitido = (
+            (
+                tipo_origen == "RECEPCION"
+                and tipo_destino == "ALMACENAMIENTO"
+            )
+            or
+            (
+                tipo_origen == "ALMACENAMIENTO"
+                and tipo_destino == "DESPACHO"
+            )
+        )
+
+        rechazado = (
+            resultado["estado"]
+            == "PEDIDO_INVALIDO"
+        )
+
+        correcto = (
+            rechazado == (not permitido)
+        )
+
+        if rechazado:
+
+            correcto = (
+                correcto
+
+                and not resultado["ruta_completa"]
+
+                and resultado["tiempo"] == 0.0
+
+                and math.isinf(
+                    resultado["costo_total"]
+                )
+            )
+
+        return {
+            "permitido": permitido,
+            "rechazado": rechazado,
+            "correcto": correcto
+        }
+
